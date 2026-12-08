@@ -99,7 +99,7 @@ planner's `beta.json` shape. It is only for UI work.
 The real planner runs fine on a laptop CPU (`pip install -r requirements-api.txt` in the planner
 repository), so `dev:mockwall` gives real betas for the wall C routes. With the default budget of
 100 states it took about 3 minutes on the yellow route and returned `no_route` with a best partial
-attempt; raise the budget under "Climber and search settings" for real routes.
+attempt. Real routes need a bigger budget (`budget` in `src/App.tsx`, up to 500).
 
 The wall API also has its own replay mode (`DEMO_API_REPLAY_ROOT`, see hold_detection's
 `docs/demo-api.md`), which works with `npm run dev` too.
@@ -111,7 +111,7 @@ The wall API also has its own replay mode (`DEMO_API_REPLAY_ROOT`, see hold_dete
 | `vite.config.ts` | the proxy and token injection, and the mock switch |
 | `src/api.ts` | uploads with progress, polling, frontal-planner-input, plans with `Retry-After` |
 | `src/App.tsx` | the flow and its state |
-| `src/components/` | upload, hold picker, progress, link, beta, 3D viewer, climber settings, the shared wall view |
+| `src/components/` | upload, hold picker, progress, link, beta, 3D viewer, the shared wall view |
 | `src/scene.ts` | hold boxes, hold-map lookups, start-state parsing |
 | `mock/` | mock wall and planner APIs (a Vite plugin) and the fixture |
 | `tests/` | `npm test` (Vitest) |
