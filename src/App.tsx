@@ -1,32 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, frontalPlannerInput, pollAnalysis, pollPlan, submit2d, submit3d, submitPlan } from "./api";
 import { holdBoxes } from "./scene";
 import type { AnalysisStatus, BodyProfile, FrontalPlannerInput, PlanStatus } from "./types";
 import { UploadScreen } from "./components/UploadScreen";
 import { HoldPicker, type Selection } from "./components/HoldPicker";
-import { ProgressScreen, type Step } from "./components/ProgressScreen";
+import { StatusScreen, type Stage } from "./components/StatusScreen";
+import { LinkScreen } from "./components/LinkScreen";
 import { ResultScreen } from "./components/ResultScreen";
 import { ClimberSettings } from "./components/ClimberSettings";
+import type { Marker } from "./components/Wall3D";
+
+// three.js is large: load the 3D viewer only when it is opened.
+const Wall3D = lazy(() => import("./components/Wall3D"));
 
 type Phase = "upload" | "picker" | "planning" | "result";
+type PlanStage = "waiting3d" | "linking" | "confirm" | "planning";
 
 interface ThreeD {
-  upload: number | null; // fraction uploaded while the close-ups are sent
+  upload: number | null; // fraction of the close-ups sent
   status: AnalysisStatus | null;
   id: string | null;
   error: string | null;
   startedAt: number | null;
+  runningSince: number | null;
 }
-const NO_3D: ThreeD = { upload: null, status: null, id: null, error: null, startedAt: null };
+const NO_3D: ThreeD = { upload: null, status: null, id: null, error: null, startedAt: null, runningSince: null };
 const EMPTY: Selection = { holds: [], starts: [], finish: null };
 
 const isAbort = (e: unknown) => (e as Error)?.name === "AbortError";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-function elapsed(since: number | null, now: number) {
+function clock(since: number | null, now: number) {
   if (!since) return "";
   const s = Math.max(0, Math.round((now - since) / 1000));
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 export default function App() {
@@ -42,24 +48,26 @@ export default function App() {
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [problemHolds, setProblemHolds] = useState<string[]>([]);
   const [link, setLink] = useState<FrontalPlannerInput | null>(null);
-  const [planStage, setPlanStage] = useState<"waiting3d" | "linking" | "planning" | null>(null);
+  const [planStage, setPlanStage] = useState<PlanStage | null>(null);
   const [plan, setPlan] = useState<PlanStatus | null>(null);
   const [planStartedAt, setPlanStartedAt] = useState<number | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [budget, setBudget] = useState(100);
   const [body, setBody] = useState<BodyProfile | null>(null);
+  const [show3dStatus, setShow3dStatus] = useState(false);
+  const [show3d, setShow3d] = useState(false);
   const [now, setNow] = useState(Date.now());
   const abort = useRef(new AbortController());
   const planAbort = useRef<AbortController | null>(null);
 
-  // A clock for elapsed times while something runs.
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
   const boxes = useMemo(() => (a2d?.status === "succeeded" ? holdBoxes(a2d) : []), [a2d]);
-  const unmatched = useMemo(() => new Set(link?.unmatched_frontal_hold_ids ?? []), [link]);
+  const missing = useMemo(() => new Set(link?.unmatched_frontal_hold_ids ?? []), [link]);
+  const backdrop = a2d?.image_url ?? null;
 
   const start3d = useCallback(async (frontalId: string, photos: File[]) => {
     const signal = abort.current.signal;
@@ -67,7 +75,9 @@ export default function App() {
     try {
       const job = await submit3d(frontalId, photos, (f) => setThreeD((t) => ({ ...t, upload: f })), signal);
       setThreeD((t) => ({ ...t, upload: 1, id: job.id }));
-      const final = await pollAnalysis(job.status_url, (s) => setThreeD((t) => ({ ...t, status: s })), "3D reconstruction", signal);
+      const final = await pollAnalysis(job.status_url, (s) => setThreeD((t) => ({
+        ...t, status: s, runningSince: t.runningSince ?? (s.status === "running" ? Date.now() : null),
+      })), "3D reconstruction", signal);
       if (final.status === "failed")
         setThreeD((t) => ({ ...t, error: `3D reconstruction failed: ${final.error ?? "no reason given"} (job ${final.id})` }));
     } catch (e) {
@@ -80,19 +90,20 @@ export default function App() {
     const signal = abort.current.signal;
     setBusy(true);
     setUploadError(null);
-    setUploadStatus("Uploading the frontal photo…");
+    setUploadStatus("Uploading the photo…");
     try {
       const job = await submit2d(frontal, signal);
       const started = Date.now();
       const final = await pollAnalysis(job.status_url, (s) => {
-        setUploadStatus(s.status === "queued" ? "Waiting for the wall API…" : `Finding holds… ${elapsed(started, Date.now())}`);
+        setUploadStatus(s.status === "queued" ? "Waiting for the wall server…" : `Finding holds… ${clock(started, Date.now())}`);
       }, "Hold detection", signal);
       if (final.status === "failed") throw new ApiError(`Hold detection failed: ${final.error ?? "no reason given"} (job ${final.id})`, 200, final.id);
       if (!final.scene || !final.image || !final.image_url) throw new ApiError(`Hold detection returned no image or holds (job ${final.id})`, 200, final.id);
       setA2d(final);
       setSelection(EMPTY);
+      setLink(null);
       setPhase("picker");
-      // Start the 3D upload right away; it usually finishes while the climber picks.
+      // The 3D job starts right away; it usually finishes while the climber picks.
       void start3d(final.id, closeups);
     } catch (e) {
       if (!isAbort(e)) setUploadError(message(e));
@@ -102,35 +113,10 @@ export default function App() {
     }
   };
 
-  const runPlan = useCallback(async () => {
-    if (!threeD.id || !selection.finish) return;
-    planAbort.current?.abort();
-    const controller = new AbortController();
-    planAbort.current = controller;
-    const signal = controller.signal;
-    setPlanError(null);
-    setPlanStage("linking");
-    let linked: FrontalPlannerInput;
-    try {
-      linked = await frontalPlannerInput(threeD.id, {
-        hold_ids: selection.holds, start_hold_ids: selection.starts, top_hold_id: selection.finish,
-      }, signal);
-      setLink(linked);
-    } catch (e) {
-      if (isAbort(e)) return;
-      // A start or finish hold without a 3D match, or missing calibration: back to the picker.
-      const text = message(e);
-      const culprits = [...selection.starts, selection.finish].filter((id): id is string => !!id && text.includes(id));
-      setProblemHolds(culprits);
-      setPickerError(culprits.length
-        ? `${culprits.length === 1 ? "The start or finish hold marked in orange was" : "The start or finish holds marked in orange were"} not found in the 3D wall. Pick another hold nearby, or mark a different start or finish.`
-        : text);
-      setPlanStage(null);
-      setPhase("picker");
-      return;
-    }
+  const plannerRun = useCallback(async (linked: FrontalPlannerInput, signal: AbortSignal) => {
     setPlanStage("planning");
     setPlanStartedAt(Date.now());
+    setPlan(null);
     try {
       const queued = await submitPlan(linked.scene, budget, body, signal);
       setPlan(queued);
@@ -144,12 +130,40 @@ export default function App() {
     } catch (e) {
       if (!isAbort(e)) setPlanError(message(e));
     }
-  }, [threeD.id, selection, budget, body]);
+  }, [budget, body]);
 
-  // "Plan route" waits for the 3D job when it is still running.
+  const runLink = useCallback(async () => {
+    if (!threeD.id || !selection.finish) return;
+    planAbort.current?.abort();
+    const controller = new AbortController();
+    planAbort.current = controller;
+    setPlanError(null);
+    setPlanStage("linking");
+    try {
+      const linked = await frontalPlannerInput(threeD.id, {
+        hold_ids: selection.holds, start_hold_ids: selection.starts, top_hold_id: selection.finish,
+      }, controller.signal);
+      setLink(linked);
+      if (linked.unmatched_frontal_hold_ids.length) setPlanStage("confirm");
+      else void plannerRun(linked, controller.signal);
+    } catch (e) {
+      if (isAbort(e)) return;
+      // A start or finish hold without a 3D match, or missing calibration: back to the picker.
+      const text = message(e);
+      const culprits = [...selection.starts, selection.finish].filter((id): id is string => !!id && text.includes(id));
+      setProblemHolds(culprits);
+      setPickerError(culprits.length
+        ? `${culprits.length === 1 ? "The start or finish hold marked in red isn’t" : "The start or finish holds marked in red aren’t"} in the 3D wall. Pick another hold nearby, or mark a different start or finish.`
+        : text);
+      setPlanStage(null);
+      setPhase("picker");
+    }
+  }, [threeD.id, selection, plannerRun]);
+
+  // "Plan my beta" waits for the 3D job when it is still running.
   useEffect(() => {
-    if (phase === "planning" && planStage === "waiting3d" && threeD.status?.status === "succeeded") void runPlan();
-  }, [phase, planStage, threeD.status, runPlan]);
+    if (phase === "planning" && planStage === "waiting3d" && threeD.status?.status === "succeeded") void runLink();
+  }, [phase, planStage, threeD.status, runLink]);
 
   const onPlan = () => {
     setPickerError(null);
@@ -163,6 +177,7 @@ export default function App() {
   const backToPicker = () => {
     planAbort.current?.abort();
     setPlanStage(null);
+    setShow3dStatus(false);
     setPhase("picker");
   };
 
@@ -176,80 +191,126 @@ export default function App() {
     setSelection(EMPTY);
     setLink(null);
     setPlan(null);
+    setPlanStage(null);
     setPickerError(null);
     setPlanError(null);
     setUploadError(null);
+    setShow3d(false);
+    setShow3dStatus(false);
   };
 
-  const threeDLabel = (): { text: string; state: Step["state"] } => {
-    if (threeD.error) return { text: threeD.error, state: "failed" };
-    const s = threeD.status?.status;
-    if (s === "succeeded") return { text: `ready${threeD.status?.result_source === "replay" ? " (saved result)" : ""}`, state: "done" };
-    if (threeD.upload !== null && threeD.upload < 1) return { text: `uploading close-ups ${Math.round(threeD.upload * 100)}%`, state: "active" };
-    if (s === "running") return { text: `reconstructing · ${elapsed(threeD.startedAt, now)} (usually about 5 min)`, state: "active" };
-    return { text: "queued", state: "active" };
-  };
+  const retry3d = a2d ? () => void start3d(a2d.id, closeups) : undefined;
+  const s3 = threeD.status?.status;
+  const uploading = threeD.upload !== null && threeD.upload < 1 && !threeD.error;
+  const threeDShort = threeD.error ? "failed" : s3 === "succeeded" ? "ready" : uploading ? `${Math.round(threeD.upload! * 100)}%`
+    : s3 === "running" ? clock(threeD.runningSince, now) : "queued";
 
-  const retry3d = threeD.error && a2d ? () => void start3d(a2d.id, closeups) : undefined;
-
-  const progressSteps = (): Step[] => {
-    const t = threeDLabel();
-    const planState: Step["state"] = planError ? "failed" : planStage === "planning" ? "active" : phase === "result" ? "done" : "waiting";
+  const buildStages = (): Stage[] => {
+    const failed = !!threeD.error;
+    const sent = threeD.upload === 1;
+    const running = s3 === "running" || s3 === "succeeded" || s3 === "failed";
     return [
-      { label: "Holds found on the frontal photo", state: "done", detail: `${boxes.length} holds` },
-      { label: "3D wall", state: t.state, detail: t.text },
-      {
-        label: "Link your holds to 3D",
-        state: link && planStage !== "linking" && planStage !== "waiting3d" ? "done" : planStage === "linking" ? "active" : "waiting",
-        detail: link && planStage === "planning"
-          ? `${link.hold_map.length} of ${selection.holds.length} holds found in 3D` : undefined,
-      },
-      {
-        label: "Plan the moves",
-        state: planState,
-        detail: planStage === "planning" ? `${plan?.status ?? "submitting"} · ${elapsed(planStartedAt, now)}` : undefined,
-      },
+      { title: "Upload close-ups", sub: "Your frontal photo is added on the server and always kept",
+        meta: `${closeups.length} photos${uploading ? ` · ${Math.round(threeD.upload! * 100)}%` : ""}`,
+        state: sent ? "done" : failed ? "failed" : "active" },
+      { title: "Waiting for the GPU", sub: "One job at a time on the wall server", state: running ? "done" : sent ? (failed ? "failed" : "active") : "todo" },
+      { title: "Reconstructing the wall", sub: "Cameras, point cloud and surface of the whole wall, then every hold in 3D",
+        meta: running ? clock(threeD.runningSince, now) : "", state: s3 === "succeeded" ? "done" : s3 === "running" ? "active" : failed && running ? "failed" : "todo" },
+      { title: "Scale and up direction", sub: "Metres from the bolt-hole grid, up from the phone’s tilt reading", state: s3 === "succeeded" ? "done" : "todo" },
     ];
   };
 
-  const t = threeDLabel();
+  const buildScreen = (fromPlan: boolean) => {
+    const done = s3 === "succeeded";
+    return (
+      <StatusScreen
+        backdrop={backdrop} step="Step 3 of 4" title={done ? "3D is ready" : "Building 3D"}
+        lead={done ? "Your picks can now be linked to the 3D wall." : fromPlan ? "Your beta is planned as soon as it’s done." : "Runs in the background. Keep adjusting your picks."}
+        ring={uploading ? { percent: threeD.upload! * 100, label: "Uploading close-ups" } : done ? { percent: 100, label: "Done" } : { percent: null, label: "Working" }}
+        ringTitle={threeD.error ? "Something went wrong" : uploading ? "Uploading close-ups" : done ? "Done" : s3 === "running" ? "Reconstructing" : "Queued"}
+        ringSub={threeD.error ? "See the message below." : uploading ? "Keep this page open until the upload finishes." : done ? "" : `Usually about 5 minutes${s3 === "running" ? ` · ${clock(threeD.runningSince, now)} so far` : ""}.`}
+        stages={buildStages()} error={threeD.error} onBack={backToPicker}
+        footer={<>
+          {threeD.error && retry3d && <button type="button" className="btn-xl glass-tint" onClick={retry3d}>Upload the close-ups again</button>}
+          <button type="button" className="btn-xl glass-btn" onClick={backToPicker}>Back to my route · {selection.holds.length} holds</button>
+        </>}
+      />
+    );
+  };
+
+  const planScreen = () => (
+    <StatusScreen
+      backdrop={backdrop} step="Step 4 of 4" title="Planning your beta"
+      lead="Searching for the cheapest sequence of moves for your body."
+      ring={{ percent: null, label: "Planning" }}
+      ringTitle={planError ? "Something went wrong" : planStage === "linking" ? "Linking picks to 3D" : plan?.status === "running" ? "Searching moves" : "Queued"}
+      ringSub={planError ? "See the message below." : planStage === "linking" ? "Matching your holds to the 3D wall." : `${clock(planStartedAt, now)} so far · up to 5 minutes.`}
+      stages={[
+        { title: "3D wall", sub: "Metre scale and up direction", state: "done" },
+        { title: "Link picks to 3D", meta: link && planStage === "planning" ? `${link.hold_map.length} of ${selection.holds.length}` : "",
+          sub: "Each picked hold found in the 3D wall", state: planStage === "linking" ? "active" : "done" },
+        { title: "Plan the moves", sub: "Hands, feet, body position and effort for each move", meta: planStage === "planning" ? plan?.status ?? "sending" : "",
+          state: planError ? "failed" : planStage === "planning" ? "active" : "todo" },
+      ]}
+      error={planError} onBack={backToPicker}
+      footer={<button type="button" className="btn-xl glass-btn" onClick={backToPicker}>{planError ? "Back to my route" : "Cancel"}</button>}
+    />
+  );
+
+  const markers = useMemo((): Marker[] => {
+    if (!link || !threeD.status?.scene) return [];
+    const pos = new Map(threeD.status.scene.holds.map((h) => [h.id, (h as { position_glb?: [number, number, number] | null }).position_glb ?? null]));
+    const starts = new Set(selection.starts), out: Marker[] = [];
+    for (const m of link.hold_map) {
+      const p = pos.get(m.hold_id);
+      if (p) out.push({ position: p, color: m.frontal_hold_id === selection.finish ? "#FF8A3D" : starts.has(m.frontal_hold_id) ? "#5CC8FF" : "#D7F25C" });
+    }
+    return out;
+  }, [link, threeD.status, selection]);
+  const normal = useMemo((): [number, number, number] | null => {
+    const ns = (threeD.status?.scene?.holds ?? []).map((h) => (h as { wall_normal?: number[] | null }).wall_normal).filter((n): n is number[] => !!n && n.length === 3);
+    if (!ns.length) return null;
+    return [0, 1, 2].map((i) => ns.reduce((s, n) => s + n[i], 0) / ns.length) as [number, number, number];
+  }, [threeD.status]);
+  const glbUrl = s3 === "succeeded" ? threeD.status?.glb_url ?? null : null;
+
   return (
     <div className="app">
-      <header>
-        <h1>DeMoSearch</h1>
-        <span className="muted">Plan a beta for your route</span>
-        {phase !== "upload" && <button type="button" className="link" onClick={restart}>New wall</button>}
-      </header>
-      {a2d?.result_source === "replay" && phase !== "upload" && (
-        <div className="notice small">Saved results: the wall API is in replay or mock mode, so this is not an analysis of your photos.</div>
-      )}
       {phase === "upload" && (
         <UploadScreen frontal={frontal} closeups={closeups} onFrontal={setFrontal} onCloseups={setCloseups}
           onStart={startUpload} busy={busy} status={uploadStatus} error={uploadError} />
       )}
-      {phase === "picker" && a2d && (
-        <>
-          <HoldPicker analysis={a2d} boxes={boxes} selection={selection} onChange={setSelection} unmatched={unmatched}
-            problemHolds={problemHolds} onPlan={onPlan} error={pickerError}
-            threeD={
-              <div className={`badge ${t.state}`}>
-                3D: {t.text}
-                {retry3d && <button type="button" className="link" onClick={retry3d}>retry</button>}
-              </div>
-            } />
-          {a2d.image?.gravity_available === false && (
-            <p className="notice small">This photo has no phone gravity reading (not an iPhone photo?), so the 3D wall may come back without an up direction and planning may fail.</p>
-          )}
-          <ClimberSettings budget={budget} onBudget={setBudget} body={body} onBody={setBody} />
-        </>
+      {phase === "picker" && a2d && !show3dStatus && (
+        <HoldPicker analysis={a2d} boxes={boxes} selection={selection} onChange={setSelection} missing={missing}
+          problemHolds={problemHolds} onPlan={onPlan} onBack={restart} error={pickerError}
+          threeDChip={
+            <button type="button" className="glass-btn chip" style={{ height: 44, padding: "0 14px", fontWeight: 600, flex: "none" }}
+              onClick={() => setShow3dStatus(true)} aria-label={`3D: ${threeDShort}. Show progress`}>
+              <span className={`live-dot${threeD.error ? " failed" : s3 === "succeeded" ? " done" : " pulse"}`} />
+              <span>3D</span><span className="num" style={{ color: "rgba(245,245,247,.75)" }}>{threeDShort}</span>
+            </button>
+          }
+          settings={<ClimberSettings budget={budget} onBudget={setBudget} body={body} onBody={setBody} />}
+        />
       )}
-      {phase === "planning" && (
-        <ProgressScreen steps={progressSteps()} error={planError ?? (threeD.error && planStage === "waiting3d" ? threeD.error : null)}
-          onBack={backToPicker} onRetry3d={retry3d} />
+      {phase === "picker" && show3dStatus && buildScreen(false)}
+      {phase === "planning" && planStage === "waiting3d" && buildScreen(true)}
+      {phase === "planning" && planStage === "confirm" && a2d && link && (
+        <LinkScreen analysis={a2d} boxes={boxes} selection={selection} link={link} onBack={backToPicker}
+          onPlan={() => planAbort.current && void plannerRun(link, planAbort.current.signal)} />
       )}
+      {phase === "planning" && (planStage === "linking" || planStage === "planning") && planScreen()}
       {phase === "result" && a2d && link && plan && (
         <ResultScreen analysis={a2d} boxes={boxes} selection={selection} link={link} plan={plan}
-          onBack={() => setPhase("picker")} onRestart={restart} />
+          onBack={() => setPhase("picker")} onRestart={restart} onOpen3d={glbUrl ? () => setShow3d(true) : null} />
+      )}
+      {show3d && glbUrl && (
+        <Suspense fallback={null}>
+          <Wall3D url={glbUrl} markers={markers} normal={normal} onClose={() => setShow3d(false)} />
+        </Suspense>
+      )}
+      {a2d?.result_source === "replay" && phase !== "upload" && (
+        <span className="visually-hidden">Saved results: the wall API is in replay or mock mode.</span>
       )}
     </div>
   );

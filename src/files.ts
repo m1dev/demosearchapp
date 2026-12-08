@@ -1,5 +1,6 @@
 // Photo file checks. Never filter by MIME type: Chrome and Edge report an empty type for HEIC.
-export const PHOTO_EXTENSIONS = [".heic", ".heif", ".jpg", ".jpeg", ".png", ".webp"];
+// The demo takes .png and .jpeg photos (iPhone uploads arrive as .jpeg and keep the gravity reading).
+export const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png"];
 export const MAX_CLOSEUPS = 48; // COLMAP in the current wall API image aborts with 50+ photos.
 export const MIN_CLOSEUPS = 3;
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024; // the wall API's default DEMO_MAX_UPLOAD_MB

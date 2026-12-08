@@ -35,7 +35,7 @@ export function ClimberSettings({ budget, onBudget, body, onBody }: {
           <input type="number" min={1} max={500} value={budget} onChange={(e) => onBudget(Math.min(500, Math.max(1, Number(e.target.value) || 100)))} />
         </label>
       </div>
-      <p className="muted small">Leave the body fields empty to use the planner's demo climber. A bigger budget searches longer (up to the planner's 5-minute limit).</p>
+      <p>Leave the body fields empty to use the planner's demo climber. A bigger budget searches longer (up to the planner's 5-minute limit).</p>
     </details>
   );
 }

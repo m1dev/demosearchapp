@@ -28,6 +28,7 @@ interface Fixture {
 }
 
 const fixture: Fixture = JSON.parse(readFileSync(new URL("./fixtures/wall.json", import.meta.url), "utf-8"));
+const wallGlb = readFileSync(new URL("./fixtures/wall.glb", import.meta.url));
 // One selectable hold the "3D reconstruction" misses, to exercise unmatched holds in the UI.
 const MISSED_3D = new Set(["yellow_v3_holds.007"]);
 const PHOTO_EXT = /\.(heic|heif|jpe?g|png|webp)$/i;
@@ -99,12 +100,12 @@ function scene2d() {
   };
 }
 
-function scene3d() {
+function scene3d(jobId: string) {
   return {
     ...fixture.scene3d,
     schema_version: "5.0",
     analysis_mode: "3d",
-    wall: { glb_path: null, glb_up_axis: "y", scale_m_per_unit: 1 },
+    wall: { glb_path: `/api/v1/analyses/${jobId}/wall.glb`, glb_up_axis: "y", scale_m_per_unit: 1 },
     frontal_frame_id: "frame_00046",
     holds: fixture.scene3d.holds.map((h) => ({ ...h, position_glb: h.position })),
   };
@@ -154,10 +155,10 @@ function jobStatus(job: Job) {
     ...base,
     status: "succeeded",
     result_source: "replay",
-    scene: scene3d(),
+    scene: scene3d(job.id),
     image: null,
     image_url: null,
-    glb_url: null,
+    glb_url: `/api/v1/analyses/${job.id}/wall.glb`,
     frontal_analysis_id: job.frontal_analysis_id,
   };
 }
@@ -240,7 +241,7 @@ export function mockApis(options: { wall: boolean; planner: boolean; env: Record
         }
         return send(res, 422, [{ loc: ["body", "mode"], msg: "Input should be '2d' or '3d'", type: "literal_error" }]);
       }
-      const match = path.match(/^\/([0-9a-f-]{36})(\/image\.jpg|\/frontal-planner-input)?$/);
+      const match = path.match(/^\/([0-9a-f-]{36})(\/image\.jpg|\/wall\.glb|\/frontal-planner-input)?$/);
       const job = match ? jobs.get(match[1]) : undefined;
       if (!match || !job) return send(res, 404, { detail: "Unknown analysis" });
       const status = jobStatus(job);
@@ -249,6 +250,11 @@ export function mockApis(options: { wall: boolean; planner: boolean; env: Record
         if (job.mode !== "2d" || status.status !== "succeeded") return send(res, 404, { detail: "A completed 2D analysis is required" });
         res.writeHead(200, { "Content-Type": "image/svg+xml" });
         return res.end(frontalSvg());
+      }
+      if (req.method === "GET" && match[2] === "/wall.glb") {
+        if (job.mode !== "3d" || status.status !== "succeeded") return send(res, 404, { detail: "A completed 3D wall is required" });
+        res.writeHead(200, { "Content-Type": "model/gltf-binary" });
+        return res.end(wallGlb);
       }
       if (req.method === "POST" && match[2] === "/frontal-planner-input") {
         if (job.mode !== "3d") return send(res, 422, { detail: "Frontal planner input requires a 3D analysis" });

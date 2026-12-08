@@ -29,22 +29,29 @@ own (the wall API allows 200 MiB per upload).
 
 The flow, as in the spec:
 
-1. **Upload.** One frontal photo and 3–48 close-ups (20–40 is best). Files are checked by
-   extension (`.heic .heif .jpg .jpeg .png .webp`), never by MIME type, and sent with their
-   original names. HEIC files show as file names where the browser can't display them.
+1. **Upload.** One frontal photo and 3–48 close-ups (20–40 is best), as PNG or JPEG. Files are
+   checked by extension (`.png .jpg .jpeg`), never by MIME type, and sent with their original
+   names. iPhone uploads arrive as `.jpeg` and keep the gravity reading the 3D job uses.
 2. **2D analysis** of the frontal photo (`POST /api/v1/analyses`, `mode=2d`), polled once a second.
 3. **3D analysis** starts as soon as 2D succeeds, in the background (`mode=3d`,
    `frontal_analysis_id`, one `photos` part per close-up), with an upload progress bar.
-4. **Hold picker** on the prepared image (`image_url`): tap route holds, then one or two starts and
-   a finish. "Add same colour" adds holds whose `mean_color` is close to the last tapped hold.
-   Zoom with the + and − buttons.
+4. **Hold picker** on the prepared image (`image_url`), full screen: tap route holds, then one or
+   two starts and a finish. "Same colour" adds holds whose `mean_color` is close to the last
+   tapped hold. Zoom with the + and − buttons. The 3D chip opens the 3D job's progress.
 5. **Plan route** waits for 3D if needed, then calls
    `POST /api/v1/analyses/{3d id}/frontal-planner-input` with the 2D hold IDs, and sends the
    returned scene to `POST /planner/plans`. Holds not found in 3D are greyed out. A start or finish
    hold without a 3D match sends the climber back to the picker with that hold marked.
-6. **Result.** `beta.betas[0]` drawn on the frontal photo through `hold_map`: numbered moves
-   coloured by limb, each limb's path, the start position, and the move list with move types and
-   technique labels. On `no_route` it shows the planner's message and its best partial attempt.
+6. **Your beta.** `beta.betas[0]` on the frontal photo through `hold_map`, one move at a time: a
+   stick climber at each position, the target hold, the path so far, the limb, move type and
+   technique labels, plus the full move list. On `no_route` it shows the planner's message and
+   its best partial attempt.
+7. **3D wall.** The `wall.glb` from the 3D job (`glb_url`) in a three.js viewer, with the route's
+   holds marked at their `position_glb`.
+
+The look follows the DeMo design canvas: dark, frosted-glass panels over the wall, lime accent,
+blue for start holds and the right hand, orange for the finish and the left hand. It is built
+for phones and sits in a centred column on a laptop.
 
 An optional climber profile (height, arm span, weight, sex) and the search budget are under
 "Climber and search settings". Without a profile the planner uses its demo climber.
@@ -76,7 +83,8 @@ To serve a production build instead of the dev server: `npm run build && npm run
 
 The **mock wall API** serves a fixed wall whatever you upload: a drawn "frontal photo" with 67
 holds and the 3D scene of the wall C yellow and blue routes from the planner's test data
-(`mock/fixtures/wall.json`, built by `scripts/build_mock_fixture.py`). It answers with the same
+(`mock/fixtures/wall.json`, built by `scripts/build_mock_fixture.py`), and a simple `wall.glb`
+of those holds (`scripts/build_mock_glb.py`). It answers with the same
 shapes and error codes as the real API, marks results as saved (`result_source: "replay"`), and
 leaves one yellow hold out of "3D" so the unmatched-hold handling shows. 2D takes 3 s and 3D 20 s
 (`MOCK_2D_SECONDS`, `MOCK_3D_SECONDS`).
@@ -99,7 +107,7 @@ The wall API also has its own replay mode (`DEMO_API_REPLAY_ROOT`, see hold_dete
 | `vite.config.ts` | the proxy and token injection, and the mock switch |
 | `src/api.ts` | uploads with progress, polling, frontal-planner-input, plans with `Retry-After` |
 | `src/App.tsx` | the flow and its state |
-| `src/components/` | upload, hold picker, progress, result, climber settings, the shared wall view |
+| `src/components/` | upload, hold picker, progress, link, beta, 3D viewer, climber settings, the shared wall view |
 | `src/scene.ts` | hold boxes, hold-map lookups, start-state parsing |
 | `mock/` | mock wall and planner APIs (a Vite plugin) and the fixture |
 | `tests/` | `npm test` (Vitest) |
@@ -112,6 +120,5 @@ The wall API also has its own replay mode (`DEMO_API_REPLAY_ROOT`, see hold_dete
   draws it when every label maps to one selected hold, otherwise it marks the picked start holds.
   A structured start is planned in the planner.
 - Smears (feet on the bare wall) have no 2D position and are listed as text only.
-- Not built yet, as in the spec: the bolt-tap and vertical-line calibration fallbacks, and a 3D
-  view of `wall.glb`.
+- Not built yet, as in the spec: the bolt-tap and vertical-line calibration fallbacks.
 - Nothing is stored between visits: reloading the page starts over.

@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { AnalysisStatus } from "../types";
 import { colorDistance, type HoldBox } from "../scene";
-import { WallView } from "./WallView";
+import { Arrow, Back, Warn } from "./Icons";
+import { useHeight, Wall } from "./Wall";
 
 export interface Selection {
   holds: string[];
@@ -9,115 +10,149 @@ export interface Selection {
   finish: string | null;
 }
 
-type Tool = "route" | "start" | "finish";
+type Mode = "holds" | "start" | "finish";
+const HINTS: Record<Mode, string> = {
+  holds: "Tap every hold on your route. Tap again to remove.",
+  start: "Tap one or two start holds.",
+  finish: "Tap the finish hold.",
+};
 
-const TOOLS: { id: Tool; label: string; hint: string }[] = [
-  { id: "route", label: "Route holds", hint: "Tap the route's holds to add or remove them." },
-  { id: "start", label: "Start (1–2)", hint: "Tap one or two start holds." },
-  { id: "finish", label: "Finish", hint: "Tap the finish hold." },
-];
-
-export function HoldPicker({ analysis, boxes, selection, onChange, unmatched, problemHolds, onPlan, threeD, error }: {
+export function HoldPicker({ analysis, boxes, selection, onChange, missing, problemHolds, onPlan, onBack, threeDChip, error, settings }: {
   analysis: AnalysisStatus;
   boxes: HoldBox[];
   selection: Selection;
   onChange: (s: Selection) => void;
-  unmatched: Set<string>;
+  missing: Set<string>;
   problemHolds: string[];
   onPlan: () => void;
-  threeD: React.ReactNode;
+  onBack: () => void;
+  threeDChip: ReactNode;
   error: string | null;
+  settings: ReactNode;
 }) {
-  const [tool, setTool] = useState<Tool>("route");
-  const [lastTapped, setLastTapped] = useState<string | null>(null);
-  const [showAll, setShowAll] = useState(true);
-  const selected = useMemo(() => new Set(selection.holds), [selection.holds]);
+  const [mode, setMode] = useState<Mode>("holds");
+  const [last, setLast] = useState<string | null>(null);
+  const [sheetRef, sheetH] = useHeight<HTMLElement>();
+  const inRoute = useMemo(() => new Set(selection.holds), [selection.holds]);
   const byId = useMemo(() => new Map(boxes.map((b) => [b.id, b])), [boxes]);
+  const { holds, starts, finish } = selection;
 
   const tap = (id: string) => {
-    setLastTapped(id);
-    const { holds, starts, finish } = selection;
-    if (tool === "route") {
-      if (selected.has(id))
-        onChange({ holds: holds.filter((h) => h !== id), starts: starts.filter((s) => s !== id), finish: finish === id ? null : finish });
+    setLast(id);
+    const has = inRoute.has(id);
+    if (mode === "holds") {
+      if (has) onChange({ holds: holds.filter((h) => h !== id), starts: starts.filter((s) => s !== id), finish: finish === id ? null : finish });
       else onChange({ ...selection, holds: [...holds, id] });
-    } else if (tool === "start") {
-      const withHold = selected.has(id) ? holds : [...holds, id];
+    } else if (mode === "start") {
       if (starts.includes(id)) onChange({ ...selection, starts: starts.filter((s) => s !== id) });
-      else onChange({ holds: withHold, starts: [...starts, id].slice(-2), finish: finish === id ? null : finish });
-    } else {
-      const withHold = selected.has(id) ? holds : [...holds, id];
-      onChange({ holds: withHold, starts: starts.filter((s) => s !== id), finish: finish === id ? null : id });
-    }
+      else onChange({ holds: has ? holds : [...holds, id], starts: [...starts, id].slice(-2), finish: finish === id ? null : finish });
+    } else if (finish === id) onChange({ ...selection, finish: null });
+    else onChange({ holds: has ? holds : [...holds, id], starts: starts.filter((s) => s !== id), finish: id });
   };
 
-  const addSimilarColour = () => {
-    const seed = lastTapped ? byId.get(lastTapped) : undefined;
+  // Pick the hold under the finger: the smallest box that contains the tap, else the nearest
+  // centre within 26 screen pixels (small foot chips are hard to hit).
+  const tapAt = (x: number, y: number, k: number) => {
+    let best: HoldBox | null = null, bestScore = Infinity;
+    for (const b of boxes) {
+      const pad = 6 * k;
+      if (x >= b.x1 - pad && x <= b.x2 + pad && y >= b.y1 - pad && y <= b.y2 + pad) {
+        const area = (b.x2 - b.x1) * (b.y2 - b.y1);
+        if (area < bestScore) { best = b; bestScore = area; }
+      }
+    }
+    if (!best) {
+      let d = 26 * k;
+      for (const b of boxes) {
+        const dist = Math.hypot(b.cx - x, b.cy - y);
+        if (dist < d) { d = dist; best = b; }
+      }
+    }
+    if (best) tap(best.id);
+  };
+
+  const seed = last ? byId.get(last) : undefined;
+  const sameColour = () => {
     if (!seed?.color) return;
     const similar = boxes.filter((b) => b.color && b.kind === seed.kind && colorDistance(b.color, seed.color!) < 28).map((b) => b.id);
-    onChange({ ...selection, holds: [...new Set([...selection.holds, ...similar])] });
+    onChange({ ...selection, holds: [...new Set([...holds, ...similar])] });
   };
 
-  const ready = selection.holds.length >= 2 && selection.starts.length >= 1 && selection.finish !== null;
+  const ready = holds.length >= 2 && starts.length > 0 && !!finish;
+  const blocker = !holds.length ? "Tap the holds of your route" : holds.length < 2 ? "Tap at least two holds"
+    : !starts.length ? "Choose a start hold" : "Choose the finish hold";
   const { width, height } = analysis.image!;
-  const seedColor = lastTapped ? byId.get(lastTapped)?.color : null;
+  const any = holds.length > 0;
+
+  const seg = (key: Mode, label: string, dot: string, count: string) => (
+    <button type="button" aria-pressed={mode === key} onClick={() => setMode(key)}>
+      <span className="dot" style={{ background: dot }} />{label}<span className="count num">{count}</span>
+    </button>
+  );
 
   return (
-    <section className="screen picker">
-      <div className="picker-head">
-        <h2>2. Pick your route</h2>
-        {threeD}
-      </div>
-      <div className="tools" role="radiogroup" aria-label="Picking mode">
-        {TOOLS.map((t) => (
-          <button key={t.id} type="button" role="radio" aria-checked={tool === t.id}
-            className={`tool tool-${t.id}${tool === t.id ? " active" : ""}`} onClick={() => setTool(t.id)}>
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <p className="muted hint">{TOOLS.find((t) => t.id === tool)!.hint}</p>
-      <WallView src={analysis.image_url!} width={width} height={height}>
+    <section className="screen">
+      <Wall src={analysis.image_url!} width={width} height={height} padTop={68} padBottom={sheetH + 20} onTap={tapAt}>
         {(k) => boxes.map((b) => {
-          const isSelected = selected.has(b.id);
-          if (!showAll && !isSelected) return null;
-          const isStart = selection.starts.includes(b.id);
-          const isFinish = selection.finish === b.id;
-          const isUnmatched = isSelected && unmatched.has(b.id);
-          const cls = ["hold", b.kind, isSelected && "selected", isStart && "start", isFinish && "finish",
-            isUnmatched && "unmatched", problemHolds.includes(b.id) && "problem"].filter(Boolean).join(" ");
-          const tag = isStart ? "S" : isFinish ? "F" : isUnmatched ? "?" : null;
+          const isRoute = inRoute.has(b.id);
+          const si = starts.indexOf(b.id);
+          const isFinish = finish === b.id;
+          const isMissing = isRoute && missing.has(b.id);
+          const cls = ["hold", b.kind, isRoute && "route", si >= 0 && "start", isFinish && "finish", isMissing && "missing",
+            problemHolds.includes(b.id) && "problem", any && !isRoute && "dim"].filter(Boolean).join(" ");
+          const pad = 3 * k;
+          const w = b.x2 - b.x1 + 2 * pad, h = b.y2 - b.y1 + 2 * pad;
+          const badge = isFinish ? "F" : si >= 0 ? `S${si + 1}` : isMissing ? "?" : null;
+          const badgeColor = isFinish || isMissing ? "#FF8A3D" : "#5CC8FF";
           return (
-            <g key={b.id} data-hold={b.id} className={cls} onClick={() => tap(b.id)}>
-              <rect x={b.x1} y={b.y1} width={b.x2 - b.x1} height={b.y2 - b.y1} rx={4 * k} vectorEffect="non-scaling-stroke" />
-              {tag && (
-                <g transform={`translate(${b.x2} ${b.y1})`}>
-                  <circle r={11 * k} />
-                  <text fontSize={14 * k} textAnchor="middle" dominantBaseline="central">{tag}</text>
+            <g key={b.id} data-hold={b.id} className={cls}>
+              <rect className="ring" x={b.x1 - pad} y={b.y1 - pad} width={w} height={h} rx={Math.min(w, h) / 2.4}
+                vectorEffect="non-scaling-stroke" />
+              {badge && (
+                <g className="badge" transform={`translate(${b.x2 + pad} ${b.y1 - pad})`}>
+                  <rect x={-(badge.length > 1 ? 13 : 9) * k} y={-9 * k} width={(badge.length > 1 ? 26 : 18) * k} height={18 * k} rx={9 * k} fill={badgeColor} />
+                  <text fontSize={11 * k} textAnchor="middle" dominantBaseline="central">{badge}</text>
                 </g>
               )}
             </g>
           );
         })}
-      </WallView>
-      <div className="picker-actions">
-        <span className="muted">
-          {selection.holds.length} holds · {selection.starts.length} start · {selection.finish ? "finish set" : "no finish"}
-          {unmatched.size > 0 && ` · ${[...unmatched].filter((id) => selected.has(id)).length} not found in 3D`}
-        </span>
-        <button type="button" onClick={addSimilarColour} disabled={!seedColor}
-          title="Add every hold whose colour is close to the last hold you tapped">
-          {seedColor && <span className="swatch" style={{ background: `rgb(${seedColor.join(",")})` }} />}
-          Add same colour
-        </button>
-        <button type="button" onClick={() => setShowAll((v) => !v)}>{showAll ? "Hide other holds" : "Show all holds"}</button>
-        <button type="button" onClick={() => onChange({ holds: [], starts: [], finish: null })} disabled={!selection.holds.length}>Clear</button>
-      </div>
-      {unmatched.size > 0 && (
-        <p className="muted">Holds marked <b>?</b> were not found in the 3D wall. They are left out of the plan; the route can still be planned without them.</p>
-      )}
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary" type="button" disabled={!ready} onClick={onPlan}>Plan route</button>
+      </Wall>
+
+      <header className="top-bar floating">
+        <button type="button" className="glass-btn icon-btn" aria-label="Back to photos" onClick={onBack}><Back /></button>
+        <div className="glass-btn title-pill"><h1>Pick your route</h1></div>
+        {threeDChip}
+      </header>
+
+      <section className="glass sheet" ref={sheetRef}>
+        <div className="seg" role="group" aria-label="What a tap sets">
+          {seg("holds", "Holds", "#D7F25C", String(holds.length))}
+          {seg("start", "Start", "#5CC8FF", `${starts.length}/2`)}
+          {seg("finish", "Finish", "#FF8A3D", finish ? "1/1" : "0/1")}
+        </div>
+        <div className="sheet-row">
+          <p>{HINTS[mode]}</p>
+          <div style={{ display: "flex", gap: 6, flex: "none" }}>
+            <button type="button" className="glass-btn btn-s" onClick={sameColour} disabled={!seed?.color}
+              title="Add every hold close in colour to the last one you tapped">
+              {seed?.color && <span className="swatch" style={{ background: `rgb(${seed.color.join(",")})` }} />}Same colour
+            </button>
+            <button type="button" className="glass-btn btn-s" onClick={() => { onChange({ holds: [], starts: [], finish: null }); setMode("holds"); }}
+              disabled={!any}>Clear</button>
+          </div>
+        </div>
+        {missing.size > 0 && [...missing].some((id) => inRoute.has(id)) && (
+          <p className="small" style={{ color: "#FBE3D3", padding: "0 4px" }}>Holds marked ? weren’t found in the 3D wall and are left out of the plan.</p>
+        )}
+        {error && <div className="error-card" role="alert"><Warn color="#FF8A8A" /><p>{error}</p></div>}
+        {ready ? (
+          <button type="button" className="btn-xl glass-tint" style={{ height: 54 }} onClick={onPlan}>Plan my beta <Arrow /></button>
+        ) : (
+          <button type="button" className="btn-xl btn-disabled" style={{ height: 54, fontSize: 16 }} disabled>{blocker}</button>
+        )}
+        {settings}
+      </section>
     </section>
   );
 }
