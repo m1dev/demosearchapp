@@ -85,7 +85,7 @@ function scene2d() {
       height_m: null,
       hold_type: f.object_kind === "volume" ? "volume" : "unknown",
       hold_type_confidence: null,
-      mean_color: f.mean_color,
+      mean_color: f.object_kind === "volume" ? [107, 114, 124] : paletteColour(f.mean_color),
       object_kind: f.object_kind,
       observation_ids: [`frame_00000:${f.id}`],
     })),
@@ -111,26 +111,69 @@ function scene3d(jobId: string) {
   };
 }
 
-// A synthetic "prepared frontal photo": plywood, the bolt-hole grid and the holds.
+// Hold colours of the design, picked by the fixture colour's hue.
+const PALETTE: Record<string, [number, number, number]> = {
+  yellow: [244, 196, 48], green: [63, 163, 77], blue: [45, 108, 223], pink: [240, 127, 176],
+  black: [46, 50, 56], red: [216, 53, 42], purple: [150, 90, 200], orange: [240, 140, 40], white: [236, 238, 240], grey: [140, 146, 154],
+};
+function paletteColour([r, g, b]: [number, number, number]): [number, number, number] {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (max < 60) return PALETTE.black;
+  if (d / max < 0.2) return max > 200 ? PALETTE.white : PALETTE.grey;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 340) return PALETTE.red;
+  if (h < 38) return PALETTE.orange;
+  if (h < 70) return PALETTE.yellow;
+  if (h < 170) return PALETTE.green;
+  if (h < 255) return PALETTE.blue;
+  if (h < 300) return PALETTE.purple;
+  return PALETTE.pink;
+}
+
+// A synthetic "prepared frontal photo" in the design's look: pale faceted plywood panels, the
+// bolt-hole grid, glossy holds and grey volumes. Each hold fills its box, so rings fit it.
 function frontalSvg(): string {
   const { width, height } = fixture.image;
-  const step = fixture.bolt_spacing_px;
-  const bolts: string[] = [];
-  for (let y = step / 2; y < height; y += step)
-    for (let x = step / 2; x < width; x += step) bolts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5"/>`);
-  const holds = fixture.frontal.map((f) => {
-    const [r, g, b] = f.mean_color;
-    const fill = `rgb(${r},${g},${b})`;
-    if (f.object_kind === "volume")
-      return `<polygon points="${f.cx - f.w / 2},${f.cy + f.h / 2} ${f.cx},${f.cy - f.h / 2} ${f.cx + f.w / 2},${f.cy + f.h / 2}" fill="${fill}" stroke="#0004" stroke-width="2"/>`;
-    return `<ellipse cx="${f.cx}" cy="${f.cy}" rx="${f.w / 2.3}" ry="${f.h / 2.3}" fill="${fill}" stroke="#0005" stroke-width="2"/><circle cx="${f.cx}" cy="${f.cy}" r="3" fill="#0006"/>`;
+  // Seeded triangulated panels, as in the design canvas (cell 64 px at 390 px wide).
+  const scale = width / 390, c = 64 * scale, nx = Math.ceil(width / c), ny = Math.ceil(height / c);
+  const rnd = (i: number, j: number, k: number) => { const x = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return x - Math.floor(x); };
+  const V = (i: number, j: number) => [i * c + (i > 0 && i < nx ? (rnd(i, j, 1) - 0.5) * 36 * scale : 0), j * c + (j > 0 && j < ny ? (rnd(i, j, 2) - 0.5) * 36 * scale : 0)];
+  const P = (a: number[], b: number[], d: number[]) => `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}L${d[0].toFixed(1)} ${d[1].toFixed(1)}Z`;
+  const shades = ["", "", "", "", "", ""];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const a = V(i, j), r = V(i + 1, j), d = V(i, j + 1), e = V(i + 1, j + 1);
+    const f = rnd(i, j, 3) > 0.5;
+    const t1 = f ? [a, r, e] : [a, r, d], t2 = f ? [a, e, d] : [r, e, d];
+    shades[Math.floor(rnd(i, j, 4) * 6)] += P(t1[0], t1[1], t1[2]);
+    shades[Math.floor(rnd(i, j, 5) * 6)] += P(t2[0], t2[1], t2[2]);
+  }
+  const fills = ["rgba(255,255,255,.42)", "rgba(255,255,255,.22)", "rgba(255,255,255,.06)", "rgba(40,60,90,.06)", "rgba(40,60,90,.13)", "rgba(40,60,90,.21)"];
+  const panels = shades.map((d, i) => `<path d="${d}" fill="${fills[i]}"/>`).join("");
+  const dot = 19.5 * scale;
+  const holds = fixture.frontal.map((f, i) => {
+    const [x1, y1, w, h] = [f.cx - f.w / 2, f.cy - f.h / 2, f.w, f.h];
+    if (f.object_kind === "volume") {
+      // A three-faced pyramid filling the box.
+      const A = [x1 + w * 0.05, y1 + h * 0.2], B = [x1 + w * 0.95, y1 + h * 0.45], C = [x1 + w * 0.4, y1 + h], D = [x1 + w * 0.52, y1 + h * 0.5];
+      return `<g stroke="rgba(60,75,95,.22)" stroke-linejoin="round"><path d="${P(A, B, D)}" fill="#8A929C"/><path d="${P(A, D, C)}" fill="#6B727C"/><path d="${P(B, C, D)}" fill="#4E545D"/></g>`;
+    }
+    const [r, g, b] = paletteColour(f.mean_color);
+    const rot = ((i * 37) % 50) - 25;
+    const cx = f.cx.toFixed(1), cy = f.cy.toFixed(1), rx = (w / 2).toFixed(1), ry = (h / 2).toFixed(1);
+    return `<g transform="rotate(${rot} ${cx} ${cy})"><ellipse cx="${cx}" cy="${(f.cy + 3 * scale).toFixed(1)}" rx="${rx}" ry="${ry}" fill="rgba(20,30,45,.35)"/>`
+      + `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="rgb(${r},${g},${b})"/>`
+      + `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="url(#gloss)"/></g>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-<defs><linearGradient id="wood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9c3a0"/><stop offset="1" stop-color="#c4a87f"/></linearGradient></defs>
-<rect width="100%" height="100%" fill="url(#wood)"/>
-<g fill="#5a4a36">${bolts.join("")}</g>
+<defs>
+<pattern id="bolts" width="${dot}" height="${dot}" patternUnits="userSpaceOnUse"><circle cx="${dot / 2}" cy="${dot / 2}" r="${1.4 * scale}" fill="rgba(40,50,62,.5)"/></pattern>
+<linearGradient id="gloss" x1="0.2" y1="0.1" x2="0.85" y2="0.95"><stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset=".7" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>
+</defs>
+<rect width="100%" height="100%" fill="#D2DAE3"/>
+<g stroke="rgba(60,75,95,.22)" stroke-width="${scale}" stroke-linejoin="round">${panels}</g>
+<rect width="100%" height="100%" fill="url(#bolts)"/>
 ${holds.join("\n")}
-<text x="12" y="${height - 14}" font-family="sans-serif" font-size="18" fill="#5a4a36">MOCK WALL · not a real photo</text>
 </svg>`;
 }
 

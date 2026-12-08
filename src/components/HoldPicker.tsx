@@ -108,7 +108,7 @@ export function HoldPicker({ analysis, boxes, selection, onChange, missing, prob
           return (
             <g key={b.id} data-hold={b.id} className={cls}>
               {any && !isRoute && <ellipse cx={cx} cy={cy} rx={rx - 3 * k} ry={ry - 3 * k} fill="rgba(226,232,238,.5)" />}
-              <ellipse className="ring" cx={cx} cy={cy} rx={rx} ry={ry} vectorEffect="non-scaling-stroke" />
+              {(b.kind !== "volume" || isRoute) && <ellipse className="ring" cx={cx} cy={cy} rx={rx} ry={ry} vectorEffect="non-scaling-stroke" />}
               {badge && (
                 <g className="badge" transform={`translate(${bx} ${by})`}>
                   <rect x={-(badge.length > 1 ? 13 : 10) * k} y={-10 * k} width={(badge.length > 1 ? 26 : 20) * k} height={20 * k} rx={10 * k} fill={badgeColor} />

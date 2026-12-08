@@ -35,16 +35,16 @@ function pixelsPerMetre(link: FrontalPlannerInput, centre: (id3d: string) => Pt 
 function figure(pose: Pose, ppm: number) {
   if (!pose.LH || !pose.RH) return null;
   const hm = mid(pose.LH, pose.RH);
-  const lf = pose.LF ?? add(hm, [0.15 * ppm, 1.45 * ppm]);
-  const rf = pose.RF ?? add(hm, [-0.15 * ppm, 1.45 * ppm]);
+  const lf = pose.LF ?? add(hm, [0.12 * ppm, 1.1 * ppm]);
+  const rf = pose.RF ?? add(hm, [-0.12 * ppm, 1.1 * ppm]);
   const fm = mid(lf, rf);
   const hip = add(fm, mul(sub(hm, fm), 0.35));
   const d = sub(hm, hip), L = len(d), u = mul(d, 1 / L);
-  const sh = add(hip, mul(u, Math.min(0.5 * ppm, L * 0.6)));
-  const head = add(sh, mul(u, 0.17 * ppm));
+  const sh = add(hip, mul(u, Math.min(0.36 * ppm, L * 0.6)));
+  const head = add(sh, mul(u, 0.12 * ppm));
   const n: Pt = [-u[1], u[0]];
-  const shL = add(sh, mul(n, -0.11 * ppm)), shR = add(sh, mul(n, 0.11 * ppm));
-  const hipL = add(hip, mul(n, -0.07 * ppm)), hipR = add(hip, mul(n, 0.07 * ppm));
+  const shL = add(sh, mul(n, -0.08 * ppm)), shR = add(sh, mul(n, 0.08 * ppm));
+  const hipL = add(hip, mul(n, -0.05 * ppm)), hipR = add(hip, mul(n, 0.05 * ppm));
   const core = mid(sh, hip);
   const joint = (a: Pt, b: Pt) => {
     const m = mid(a, b), v = sub(b, a), dist = len(v);
@@ -57,7 +57,7 @@ function figure(pose: Pose, ppm: number) {
   const line = (a: Pt, b: Pt) => `M${f1(a[0])} ${f1(a[1])} L${f1(b[0])} ${f1(b[1])}`;
   return {
     body: [line(sh, hip), line(shL, shR), line(hipL, hipR), seg(shL, pose.LH), seg(shR, pose.RH), seg(hipL, lf), seg(hipR, rf)].join(" "),
-    head, r: 0.11 * ppm, feetKnown: { LF: !!pose.LF, RF: !!pose.RF }, lf, rf,
+    head, r: 0.075 * ppm, feetKnown: { LF: !!pose.LF, RF: !!pose.RF }, lf, rf,
   };
 }
 
@@ -207,7 +207,7 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
         {(k) => (
           <>
             {boxes.filter((b) => !route.has(b.id)).map((b) => (
-              <ellipse key={b.id} cx={(b.x1 + b.x2) / 2} cy={(b.y1 + b.y2) / 2} rx={(b.x2 - b.x1) / 2 + 2 * k} ry={(b.y2 - b.y1) / 2 + 2 * k} fill="rgba(226,232,238,.6)" />
+              <ellipse key={b.id} cx={(b.x1 + b.x2) / 2} cy={(b.y1 + b.y2) / 2} rx={(b.x2 - b.x1) / 2 + 2 * k} ry={(b.y2 - b.y1) / 2 + 2 * k} fill="rgba(226,232,238,.72)" />
             ))}
             {target && (
               <ellipse cx={(target.x1 + target.x2) / 2} cy={(target.y1 + target.y2) / 2} rx={(target.x2 - target.x1) / 2 + 6 * k} ry={(target.y2 - target.y1) / 2 + 6 * k}
@@ -217,9 +217,9 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
             {doneCount > 1 && <polyline className="path-done" points={pts(trail.slice(0, doneCount))} strokeWidth={3} vectorEffect="non-scaling-stroke" />}
             {fig && (
               <g role="img" aria-label={s ? `Climber figure after move ${s}` : "Climber figure at the start"}>
-                <path d={fig.body} fill="none" stroke="rgba(14,16,19,.75)" strokeWidth={8} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                <circle cx={fig.head[0]} cy={fig.head[1]} r={fig.r} fill="none" stroke="rgba(14,16,19,.75)" strokeWidth={8} vectorEffect="non-scaling-stroke" />
-                <path d={fig.body} fill="none" stroke="#F5F5F7" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                <path d={fig.body} fill="none" stroke="rgba(14,16,19,.75)" strokeWidth={5.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                <circle cx={fig.head[0]} cy={fig.head[1]} r={fig.r} fill="none" stroke="rgba(14,16,19,.75)" strokeWidth={5.5} vectorEffect="non-scaling-stroke" />
+                <path d={fig.body} fill="none" stroke="#F5F5F7" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
                 <circle cx={fig.head[0]} cy={fig.head[1]} r={fig.r} fill="#F5F5F7" />
               </g>
             )}

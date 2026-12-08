@@ -37,7 +37,7 @@ scene3d = {
 
 # Frontal photo: orthographic view of the wall from the climber's side (the wall faces -z,
 # so image right is -x). 400 px per metre with a margin.
-PX_PER_M = 400
+PX_PER_M = 300
 MARGIN = 0.35
 xs = [h["position"][0] for h in holds]
 ys = [h["position"][1] for h in holds]
@@ -58,7 +58,10 @@ def to_px(x, y):
 frontal = []
 for hold in holds:
     u, v = to_px(hold["position"][0], hold["position"][1])
-    w, h = (max(0.04, f) * PX_PER_M for f in hold["footprint_m"])
+    # Holds drawn at a typical hold size (22-50 px, as in the design), not the scan's footprint.
+    w, h = (min(50, max(22, f * PX_PER_M * 0.55)) for f in hold["footprint_m"])
+    if max(w, h) / min(w, h) > 1.6:
+        w, h = (w, w / 1.6) if w > h else (h / 1.6, h)
     frontal.append({"id": frontal_id(hold["id"]), "hold_id": hold["id"], "cx": u, "cy": v, "w": w, "h": h,
                     "mean_color": hold["mean_color"], "object_kind": "hold"})
 
@@ -66,15 +69,15 @@ for hold in holds:
 # (they show up as unmatched when picked). Same seed every time.
 rng = random.Random(7)
 palette = [[200, 60, 60], [60, 160, 80], [230, 230, 230], [40, 40, 40], [150, 80, 170], [240, 140, 40]]
-for i in range(45):
+for i in range(40):
     for _ in range(100):
         u, v = rng.uniform(40, width - 40), rng.uniform(40, height - 40)
-        if all((u - f["cx"]) ** 2 + (v - f["cy"]) ** 2 > 55 ** 2 for f in frontal):
+        if all((u - f["cx"]) ** 2 + (v - f["cy"]) ** 2 > 60 ** 2 for f in frontal):
             break
-    size = rng.uniform(22, 48)
+    size = rng.uniform(20, 40)
     kind = "volume" if i % 15 == 0 else "hold"
     if kind == "volume":
-        size *= 3
+        size *= 2.6
     frontal.append({"id": frontal_id(f"decoy{i}"), "hold_id": None, "cx": u, "cy": v, "w": size,
                     "h": size * rng.uniform(0.7, 1.1), "mean_color": rng.choice(palette), "object_kind": kind})
 
