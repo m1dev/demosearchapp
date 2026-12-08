@@ -37,24 +37,28 @@ The flow, as in the spec:
    `frontal_analysis_id`, one `photos` part per close-up), with an upload progress bar.
 4. **Hold picker** on the prepared image (`image_url`), full screen: tap route holds, then one or
    two starts and a finish. "Same colour" adds holds whose `mean_color` is close to the last
-   tapped hold. Zoom with the + and − buttons. The 3D chip opens the 3D job's progress.
-5. **Plan route** waits for 3D if needed, then calls
+   tapped hold. Pinch (or ctrl + scroll) to zoom. The 3D chip opens the 3D job's progress.
+   The wall API reports only `queued` and `running`, so the 3D percentage and stages are an
+   estimate from the typical run time (about 5 minutes); they hold at 95% until the job ends.
+5. **Plan my beta** waits for 3D if needed, then calls
    `POST /api/v1/analyses/{3d id}/frontal-planner-input` with the 2D hold IDs, and sends the
-   returned scene to `POST /planner/plans`. Holds not found in 3D are greyed out. A start or finish
+   returned scene to `POST /planner/plans`. When picked holds are missing in 3D, the Linking
+   screen names them ("the small yellow foot chip at the bottom") and offers "Plan without it" or
+   "Add close-ups of that spot", which uploads the extra photos and runs 3D again. A start or finish
    hold without a 3D match sends the climber back to the picker with that hold marked.
-6. **Your beta.** `beta.betas[0]` on the frontal photo through `hold_map`, one move at a time: a
-   stick climber at each position, the target hold, the path so far, the limb, move type and
-   technique labels, plus the full move list. On `no_route` it shows the planner's message and
+6. **Your beta.** `beta.betas[0]` on the frontal photo through `hold_map`, one step per hand move
+   with the foot moves before it folded in ("Right foot to the sloper, then right hand to the
+   edge."), as in the design: a stick climber at each position, the target hold, the path so far
+   and technique labels. Share sends the move list; the last step links to the 3D wall. On `no_route` it shows the planner's message and
    its best partial attempt.
 7. **3D wall.** The `wall.glb` from the 3D job (`glb_url`) in a three.js viewer, with the route's
    holds marked at their `position_glb`.
 
-The look follows the DeMo design canvas: dark, frosted-glass panels over the wall, lime accent,
+The look follows the DeMo design (canvas and PDF): dark, frosted-glass panels over the wall, lime accent,
 blue for start holds and the right hand, orange for the finish and the left hand. It is built
 for phones and sits in a centred column on a laptop.
 
-An optional climber profile (height, arm span, weight, sex) and the search budget are under
-"Climber and search settings". Without a profile the planner uses its demo climber.
+The planner runs with its defaults: the demo climber profile and a budget of 100 search states.
 
 ## Run it
 

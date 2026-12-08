@@ -1,19 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Minus, Plus } from "./Icons";
 
 /**
  * The prepared frontal image, full screen behind floating glass, with an SVG overlay in image
  * pixels. `children` gets the image pixels per screen pixel, so rings and text keep their size.
  * padTop/padBottom keep the wall's ends scrollable out from under the header and the sheet.
  */
-export function Wall({ src, width, height, padTop, padBottom, children, zoomTop = 72, onTap, focus }: {
+export function Wall({ src, width, height, padTop, padBottom, children, onTap, focus }: {
   src: string;
   width: number;
   height: number;
   padTop: number;
   padBottom: number;
   children: (k: number) => ReactNode;
-  zoomTop?: number;
   /** A tap on the wall, in image pixels, with the image pixels per screen pixel. */
   onTap?: (x: number, y: number, k: number) => void;
   /** A point in image pixels to keep in view, between the header and the sheet. */
@@ -53,8 +51,10 @@ export function Wall({ src, width, height, padTop, padBottom, children, zoomTop 
     const el = scroller.current;
     const z = Math.min(6, Math.max(1, next));
     if (!el) return setZoom(z);
-    const cx = (el.scrollLeft + el.clientWidth / 2) / (box.w * zoom);
-    const cy = (el.scrollTop + el.clientHeight / 2 - padTop) / displayH;
+    const curW = box.w * zoomRef.current;
+    const cx = (el.scrollLeft + el.clientWidth / 2) / curW;
+    const cy = (el.scrollTop + el.clientHeight / 2 - padTop) / ((curW * height) / width);
+    zoomRef.current = z;
     setZoom(z);
     requestAnimationFrame(() => {
       const w = box.w * z;
@@ -62,6 +62,40 @@ export function Wall({ src, width, height, padTop, padBottom, children, zoomTop 
       el.scrollTop = cy * ((w * height) / width) + padTop - el.clientHeight / 2;
     });
   };
+
+  // Pinch with two fingers (or a trackpad pinch, which arrives as ctrl + wheel) to zoom.
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const changeRef = useRef(changeZoom);
+  changeRef.current = changeZoom;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let startDist = 0, startZoom = 1;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const onStart = (e: TouchEvent) => { if (e.touches.length === 2) { startDist = dist(e.touches); startZoom = zoomRef.current; } };
+    const onMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !startDist) return;
+      e.preventDefault();
+      changeRef.current(startZoom * (dist(e.touches) / startDist));
+    };
+    const onEnd = (e: TouchEvent) => { if (e.touches.length < 2) startDist = 0; };
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      changeRef.current(zoomRef.current * Math.exp(-e.deltaY / 200));
+    };
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, []);
 
   return (
     <>
@@ -79,10 +113,6 @@ export function Wall({ src, width, height, padTop, padBottom, children, zoomTop 
               })}>{children(k)}</svg>
           </div>
         </div>
-      </div>
-      <div className="zoom" style={{ top: zoomTop }}>
-        <button type="button" className="glass-btn circle" aria-label="Zoom in" onClick={() => changeZoom(zoom * 1.5)} disabled={zoom >= 6}><Plus size={20} /></button>
-        <button type="button" className="glass-btn circle" aria-label="Zoom out" onClick={() => changeZoom(zoom / 1.5)} disabled={zoom <= 1}><Minus /></button>
       </div>
     </>
   );

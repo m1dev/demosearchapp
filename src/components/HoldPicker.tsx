@@ -17,7 +17,7 @@ const HINTS: Record<Mode, string> = {
   finish: "Tap the finish hold.",
 };
 
-export function HoldPicker({ analysis, boxes, selection, onChange, missing, problemHolds, onPlan, onBack, threeDChip, error, settings }: {
+export function HoldPicker({ analysis, boxes, selection, onChange, missing, problemHolds, onPlan, onBack, threeDChip, error }: {
   analysis: AnalysisStatus;
   boxes: HoldBox[];
   selection: Selection;
@@ -28,7 +28,6 @@ export function HoldPicker({ analysis, boxes, selection, onChange, missing, prob
   onBack: () => void;
   threeDChip: ReactNode;
   error: string | null;
-  settings: ReactNode;
 }) {
   const [mode, setMode] = useState<Mode>("holds");
   const [last, setLast] = useState<string | null>(null);
@@ -92,26 +91,28 @@ export function HoldPicker({ analysis, boxes, selection, onChange, missing, prob
 
   return (
     <section className="screen">
-      <Wall src={analysis.image_url!} width={width} height={height} padTop={68} padBottom={sheetH + 20} onTap={tapAt}>
+      <Wall src={analysis.image_url!} width={width} height={height} padTop={0} padBottom={sheetH + 20} onTap={tapAt}>
         {(k) => boxes.map((b) => {
           const isRoute = inRoute.has(b.id);
           const si = starts.indexOf(b.id);
           const isFinish = finish === b.id;
           const isMissing = isRoute && missing.has(b.id);
           const cls = ["hold", b.kind, isRoute && "route", si >= 0 && "start", isFinish && "finish", isMissing && "missing",
-            problemHolds.includes(b.id) && "problem", any && !isRoute && "dim"].filter(Boolean).join(" ");
-          const pad = 3 * k;
-          const w = b.x2 - b.x1 + 2 * pad, h = b.y2 - b.y1 + 2 * pad;
+            problemHolds.includes(b.id) && "problem"].filter(Boolean).join(" ");
+          const rx = (b.x2 - b.x1) / 2 + 4 * k, ry = (b.y2 - b.y1) / 2 + 4 * k;
+          const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
           const badge = isFinish ? "F" : si >= 0 ? `S${si + 1}` : isMissing ? "?" : null;
           const badgeColor = isFinish || isMissing ? "#FF8A3D" : "#5CC8FF";
+          // The badge sits on the ring at its upper right, like the design.
+          const bx = cx + rx * 0.72, by = cy - ry * 0.72;
           return (
             <g key={b.id} data-hold={b.id} className={cls}>
-              <rect className="ring" x={b.x1 - pad} y={b.y1 - pad} width={w} height={h} rx={Math.min(w, h) / 2.4}
-                vectorEffect="non-scaling-stroke" />
+              {any && !isRoute && <ellipse cx={cx} cy={cy} rx={rx - 3 * k} ry={ry - 3 * k} fill="rgba(226,232,238,.5)" />}
+              <ellipse className="ring" cx={cx} cy={cy} rx={rx} ry={ry} vectorEffect="non-scaling-stroke" />
               {badge && (
-                <g className="badge" transform={`translate(${b.x2 + pad} ${b.y1 - pad})`}>
-                  <rect x={-(badge.length > 1 ? 13 : 9) * k} y={-9 * k} width={(badge.length > 1 ? 26 : 18) * k} height={18 * k} rx={9 * k} fill={badgeColor} />
-                  <text fontSize={11 * k} textAnchor="middle" dominantBaseline="central">{badge}</text>
+                <g className="badge" transform={`translate(${bx} ${by})`}>
+                  <rect x={-(badge.length > 1 ? 13 : 10) * k} y={-10 * k} width={(badge.length > 1 ? 26 : 20) * k} height={20 * k} rx={10 * k} fill={badgeColor} />
+                  <text fontSize={12 * k} textAnchor="middle" dominantBaseline="central">{badge}</text>
                 </g>
               )}
             </g>
@@ -134,16 +135,16 @@ export function HoldPicker({ analysis, boxes, selection, onChange, missing, prob
         <div className="sheet-row">
           <p>{HINTS[mode]}</p>
           <div style={{ display: "flex", gap: 6, flex: "none" }}>
-            <button type="button" className="glass-btn btn-s" onClick={sameColour} disabled={!seed?.color}
+            <button type="button" className="glass-btn btn-s dark" onClick={sameColour} disabled={!seed?.color}
               title="Add every hold close in colour to the last one you tapped">
-              {seed?.color && <span className="swatch" style={{ background: `rgb(${seed.color.join(",")})` }} />}Same colour
+              Same colour
             </button>
-            <button type="button" className="glass-btn btn-s" onClick={() => { onChange({ holds: [], starts: [], finish: null }); setMode("holds"); }}
+            <button type="button" className="glass-btn btn-s dark" onClick={() => { onChange({ holds: [], starts: [], finish: null }); setMode("holds"); }}
               disabled={!any}>Clear</button>
           </div>
         </div>
         {missing.size > 0 && [...missing].some((id) => inRoute.has(id)) && (
-          <p className="small" style={{ color: "#FBE3D3", padding: "0 4px" }}>Holds marked ? weren’t found in the 3D wall and are left out of the plan.</p>
+          <p className="small" style={{ color: "#FBE3D3", padding: "0 4px" }}>Holds marked ? aren’t in the 3D wall and are left out of the plan.</p>
         )}
         {error && <div className="error-card" role="alert"><Warn color="#FF8A8A" /><p>{error}</p></div>}
         {ready ? (
@@ -151,7 +152,6 @@ export function HoldPicker({ analysis, boxes, selection, onChange, missing, prob
         ) : (
           <button type="button" className="btn-xl btn-disabled" style={{ height: 54, fontSize: 16 }} disabled>{blocker}</button>
         )}
-        {settings}
       </section>
     </section>
   );

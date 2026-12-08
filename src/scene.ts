@@ -87,3 +87,51 @@ export function moveTargetLabel(move: BetaPath["moves"][number], smears: Record<
   if (move.to_hold in smears) return "smear";
   return move.to_hold_short ?? shortId(move.to_hold);
 }
+
+/** A plain colour name for a hold's mean RGB, for sentences like "the small yellow foot chip". */
+export function colourName(rgb: [number, number, number] | null | undefined): string | null {
+  if (!rgb) return null;
+  const [r, g, b] = rgb.map((v) => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const sat = max === 0 ? 0 : d / max;
+  if (max < 0.22) return "black";
+  if (sat < 0.18) return max > 0.78 ? "white" : "grey";
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 340) return max > 0.75 && sat < 0.5 ? "pink" : "red";
+  if (h < 40) return max < 0.6 ? "brown" : "orange";
+  if (h < 70) return "yellow";
+  if (h < 165) return "green";
+  if (h < 195) return "teal";
+  if (h < 255) return "blue";
+  if (h < 290) return "purple";
+  return "pink";
+}
+
+/** The most common colour name among some holds, for "Yellow · 11 holds". */
+export function routeColour(boxes: HoldBox[]): string | null {
+  const counts = new Map<string, number>();
+  for (const b of boxes) {
+    const n = colourName(b.color);
+    if (n) counts.set(n, (counts.get(n) ?? 0) + 1);
+  }
+  const best = [...counts].sort((a, b) => b[1] - a[1])[0];
+  return best && best[1] * 2 > boxes.length ? best[0] : null;
+}
+
+/** "the small yellow foot chip at the bottom": a hold described against the rest of the route. */
+export function describeHold(hold: HoldBox, route: HoldBox[]): string {
+  const areas = route.map((b) => (b.x2 - b.x1) * (b.y2 - b.y1)).sort((a, b) => a - b);
+  const median = areas[Math.floor(areas.length / 2)] || 1;
+  const small = (hold.x2 - hold.x1) * (hold.y2 - hold.y1) < median * 0.5;
+  const colour = colourName(hold.color);
+  const ys = route.map((b) => b.cy), xs = route.map((b) => b.cx);
+  const [y0, y1, x0, x1] = [Math.min(...ys), Math.max(...ys), Math.min(...xs), Math.max(...xs)];
+  const fy = (hold.cy - y0) / Math.max(1, y1 - y0), fx = (hold.cx - x0) / Math.max(1, x1 - x0);
+  const where = fy > 0.75 ? "at the bottom" : fy < 0.25 ? "at the top" : fx < 0.3 ? "on the left" : fx > 0.7 ? "on the right" : "in the middle";
+  const noun = hold.kind === "volume" ? "volume" : small ? "foot chip" : "hold";
+  return ["the", small && hold.kind !== "volume" ? "small" : null, colour, noun, where].filter(Boolean).join(" ");
+}

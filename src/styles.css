@@ -116,15 +116,14 @@ h1, h2, p { margin: 0; }
 
 .hold { cursor: pointer; }
 .hold .hit { fill: transparent; stroke: none; }
-.hold .ring { fill: transparent; stroke: rgba(20, 30, 45, 0.55); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.hold .ring { fill: transparent; stroke: rgba(20, 30, 45, 0.55); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .hold.volume .ring { stroke-dasharray: 8 4; }
 .hold:hover .ring { stroke: rgba(255, 255, 255, 0.9); }
-.hold.route .ring { stroke: var(--lime); stroke-width: 3; stroke-dasharray: none; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.5)); }
+.hold.route .ring { stroke: var(--lime); stroke-width: 3; stroke-dasharray: none; }
 .hold.start .ring { stroke: var(--blue); }
 .hold.finish .ring { stroke: var(--orange); }
 .hold.missing .ring { stroke: var(--orange); stroke-dasharray: 6 4; }
 .hold.problem .ring { stroke: #FF5A5A; stroke-width: 4; }
-.hold.dim .ring { opacity: 0.45; }
 .badge rect { rx: 9px; }
 .badge text, .marker text { fill: var(--ink); font-weight: 700; font-family: var(--font); pointer-events: none; }
 
@@ -195,3 +194,14 @@ h1, h2, p { margin: 0; }
 .settings label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fg-3); }
 .settings input, .settings select { height: 40px; padding: 0 12px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.08); color: var(--fg); width: 100%; }
 .settings p { margin-top: 8px; font-size: 12px; color: var(--fg-3); }
+
+/* Scan and Building screens use the design's lighter glass. */
+.light-ui .glass { background: rgba(24, 27, 31, 0.46); }
+.light-ui .glass-btn { background: rgba(255, 255, 255, 0.14); }
+.glass-tint:disabled { opacity: 0.45; box-shadow: none; }
+.text-btn { border: 0; background: none; padding: 0; color: var(--lime); font-size: inherit; text-decoration: underline; }
+.add-tile { color: var(--lime); display: flex; align-items: center; justify-content: center; }
+
+.btn-s.dark { background: rgba(14, 16, 19, 0.72); height: 34px; font-size: 12px; }
+.sheet .seg button { font-size: 14px; }
+.dark-fill { background: rgba(14, 16, 19, 0.72); }

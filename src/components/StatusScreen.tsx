@@ -27,7 +27,7 @@ export function StatusScreen({ backdrop, step, title, lead, ring, ringTitle, rin
   return (
     <section className="screen">
       <div className={`backdrop${backdrop ? "" : " plain"}`} aria-hidden="true">{backdrop && <img src={backdrop} alt="" />}</div>
-      <div className="screen scroll">
+      <div className="screen scroll light-ui">
         <header className="top-bar">
           <button type="button" className="glass-btn icon-btn" aria-label="Back to route picking" onClick={onBack}><Back /></button>
           <span className="chip glass-btn">{step}</span>
@@ -37,7 +37,7 @@ export function StatusScreen({ backdrop, step, title, lead, ring, ringTitle, rin
           <p>{lead}</p>
         </div>
         <div className="body">
-          <section className="glass light card" style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+          <section className="glass card" style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
             <div className={`ring${spin ? " spin" : ""}`} style={style} role="img" aria-label={ring.label}>
               <div>{spin ? "" : `${Math.round(ring.percent!)}%`}</div>
             </div>
@@ -46,7 +46,7 @@ export function StatusScreen({ backdrop, step, title, lead, ring, ringTitle, rin
               <span className="small muted">{ringSub}</span>
             </div>
           </section>
-          <ol className="glass light stages">
+          <ol className="glass stages">
             {stages.map((s) => (
               <li key={s.title} className={s.state}>
                 <span className="mark">{s.state === "done" && <Check />}{s.state === "failed" && "!"}</span>

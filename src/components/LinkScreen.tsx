@@ -1,36 +1,42 @@
 import type { AnalysisStatus, FrontalPlannerInput } from "../types";
-import type { HoldBox } from "../scene";
+import { describeHold, type HoldBox } from "../scene";
+import { isPhoto } from "../files";
 import type { Selection } from "./HoldPicker";
 import { Back, Warn } from "./Icons";
 import { useHeight, Wall } from "./Wall";
 
 /** "Linking picks to 3D": how many picked holds the 3D wall has, and the ones it doesn't. */
-export function LinkScreen({ analysis, boxes, selection, link, onPlan, onBack }: {
+export function LinkScreen({ analysis, boxes, selection, link, onPlan, onBack, onAddCloseups }: {
   analysis: AnalysisStatus;
   boxes: HoldBox[];
   selection: Selection;
   link: FrontalPlannerInput;
   onPlan: () => void;
   onBack: () => void;
+  onAddCloseups: (files: File[]) => void;
 }) {
   const [sheetRef, sheetH] = useHeight<HTMLElement>();
   const missing = new Set(link.unmatched_frontal_hold_ids);
   const route = new Set(selection.holds);
   const { width, height } = analysis.image!;
   const n = missing.size;
+  const routeBoxes = boxes.filter((b) => route.has(b.id));
+  const first = routeBoxes.find((b) => missing.has(b.id));
+  const what = n === 1 && first ? describeHold(first, routeBoxes) : null;
   return (
     <section className="screen">
-      <Wall src={analysis.image_url!} width={width} height={height} padTop={68} padBottom={sheetH + 20}>
-        {(k) => boxes.filter((b) => route.has(b.id)).map((b) => {
-          const pad = 4 * k, w = b.x2 - b.x1 + 2 * pad, h = b.y2 - b.y1 + 2 * pad;
+      <Wall src={analysis.image_url!} width={width} height={height} padTop={0} padBottom={sheetH + 20}>
+        {(k) => boxes.map((b) => {
+          const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2, rx = (b.x2 - b.x1) / 2 + 4 * k, ry = (b.y2 - b.y1) / 2 + 4 * k;
+          if (!route.has(b.id)) return <ellipse key={b.id} cx={cx} cy={cy} rx={rx - 2 * k} ry={ry - 2 * k} fill="rgba(226,232,238,.6)" />;
           const miss = missing.has(b.id);
           return (
             <g key={b.id} className={`hold route${miss ? " missing" : ""}`}>
-              <rect className="ring" x={b.x1 - pad} y={b.y1 - pad} width={w} height={h} rx={Math.min(w, h) / 2.4} vectorEffect="non-scaling-stroke" />
+              <ellipse className="ring" cx={cx} cy={cy} rx={rx} ry={ry} vectorEffect="non-scaling-stroke" />
               {miss && (
-                <g className="badge" transform={`translate(${b.cx} ${b.cy})`}>
-                  <circle r={12 * k} fill="#FF8A3D" />
-                  <text fontSize={14 * k} textAnchor="middle" dominantBaseline="central">?</text>
+                <g className="badge" transform={`translate(${cx + rx * 0.9} ${cy - ry * 0.9})`}>
+                  <circle r={11 * k} fill="#FF8A3D" />
+                  <text fontSize={13 * k} textAnchor="middle" dominantBaseline="central">?</text>
                 </g>
               )}
             </g>
@@ -52,12 +58,16 @@ export function LinkScreen({ analysis, boxes, selection, link, onPlan, onBack }:
         <div className="warn-card">
           <Warn />
           <p>
-            {n === 1 ? "The hold marked ? isn’t in the 3D wall." : `The ${n} holds marked ? aren’t in the 3D wall.`} It was probably
-            hidden or blurred in the close-ups. You can plan without {n === 1 ? "it" : "them"}, or go back and change your picks.
+            {what ? `${what[0].toUpperCase()}${what.slice(1)} isn’t in the 3D wall. It was probably hidden in the close-ups.`
+              : `${n} of your holds, marked ?, aren’t in the 3D wall. They were probably hidden in the close-ups.`}
           </p>
         </div>
         <button type="button" className="btn-xl glass-tint" style={{ height: 54 }} onClick={onPlan}>Plan without {n === 1 ? "it" : "them"}</button>
-        <button type="button" className="btn-l glass-btn" onClick={onBack}>Change my picks</button>
+        <label className="btn-l glass-btn file-label" style={{ cursor: "pointer", background: "rgba(14,16,19,.72)" }}>
+          Add close-ups of {n === 1 ? "that spot" : "those spots"}
+          <input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple aria-label="More close-up photos"
+            onChange={(e) => { const files = Array.from(e.target.files ?? []).filter(isPhoto); e.target.value = ""; if (files.length) onAddCloseups(files); }} />
+        </label>
       </section>
     </section>
   );

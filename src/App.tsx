@@ -7,7 +7,6 @@ import { HoldPicker, type Selection } from "./components/HoldPicker";
 import { StatusScreen, type Stage } from "./components/StatusScreen";
 import { LinkScreen } from "./components/LinkScreen";
 import { ResultScreen } from "./components/ResultScreen";
-import { ClimberSettings } from "./components/ClimberSettings";
 import type { Marker } from "./components/Wall3D";
 
 // three.js is large: load the 3D viewer only when it is opened.
@@ -52,8 +51,9 @@ export default function App() {
   const [plan, setPlan] = useState<PlanStatus | null>(null);
   const [planStartedAt, setPlanStartedAt] = useState<number | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
-  const [budget, setBudget] = useState(100);
-  const [body, setBody] = useState<BodyProfile | null>(null);
+  // The planner's defaults: its demo climber and 100 search states.
+  const budget = 100;
+  const body: BodyProfile | null = null;
   const [show3dStatus, setShow3dStatus] = useState(false);
   const [show3d, setShow3d] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -174,6 +174,20 @@ export default function App() {
     setPlanStage("waiting3d");
   };
 
+  // "Add close-ups of that spot": keep every new photo, thin the old ones evenly to stay within
+  // 48, and run 3D again. Planning continues once it is done.
+  const addCloseupsAndRebuild = (files: File[]) => {
+    if (!a2d) return;
+    const room = Math.max(0, 48 - files.length);
+    const old = closeups.length <= room ? closeups : Array.from({ length: room }, (_, i) => closeups[Math.floor((i * closeups.length) / room)]);
+    const next = [...old, ...files].slice(0, 48);
+    setCloseups(next);
+    setLink(null);
+    void start3d(a2d.id, next);
+    setPhase("planning");
+    setPlanStage("waiting3d");
+  };
+
   const backToPicker = () => {
     planAbort.current?.abort();
     setPlanStage(null);
@@ -202,23 +216,29 @@ export default function App() {
   const retry3d = a2d ? () => void start3d(a2d.id, closeups) : undefined;
   const s3 = threeD.status?.status;
   const uploading = threeD.upload !== null && threeD.upload < 1 && !threeD.error;
-  const threeDShort = threeD.error ? "failed" : s3 === "succeeded" ? "ready" : uploading ? `${Math.round(threeD.upload! * 100)}%`
-    : s3 === "running" ? clock(threeD.runningSince, now) : "queued";
 
-  const buildStages = (): Stage[] => {
-    const failed = !!threeD.error;
-    const sent = threeD.upload === 1;
-    const running = s3 === "running" || s3 === "succeeded" || s3 === "failed";
-    return [
-      { title: "Upload close-ups", sub: "Your frontal photo is added on the server and always kept",
-        meta: `${closeups.length} photos${uploading ? ` · ${Math.round(threeD.upload! * 100)}%` : ""}`,
-        state: sent ? "done" : failed ? "failed" : "active" },
-      { title: "Waiting for the GPU", sub: "One job at a time on the wall server", state: running ? "done" : sent ? (failed ? "failed" : "active") : "todo" },
-      { title: "Reconstructing the wall", sub: "Cameras, point cloud and surface of the whole wall, then every hold in 3D",
-        meta: running ? clock(threeD.runningSince, now) : "", state: s3 === "succeeded" ? "done" : s3 === "running" ? "active" : failed && running ? "failed" : "todo" },
-      { title: "Scale and up direction", sub: "Metres from the bolt-hole grid, up from the phone’s tilt reading", state: s3 === "succeeded" ? "done" : "todo" },
-    ];
-  };
+  // The wall API reports only queued/running, so progress is estimated from the typical run
+  // time (about 5 minutes for 47 photos on the laptop); it holds at 95% until the job ends.
+  const TYPICAL_3D_S = 300;
+  const est = threeD.error ? 0 : s3 === "succeeded" ? 100 : uploading ? 10 * threeD.upload!
+    : s3 === "running" && threeD.runningSince ? Math.min(95, 10 + (85 * (now - threeD.runningSince)) / 1000 / TYPICAL_3D_S) : 10;
+  const STAGES: [string, string, number, string][] = [
+    ["Placing cameras", "Your frontal photo is always kept", 25, "Finding where each photo was taken from."],
+    ["Dense point cloud", "Every hold on the wall, not just yours", 45, "Measuring depth across the whole wall."],
+    ["Wall surface", "Mesh of the whole wall", 55, "Joining the points into one surface."],
+    ["Up direction", "From your iPhone’s tilt reading", 58, "Reading which way is up from your photo."],
+    ["Metre scale", "Bolt-hole grid spacing", 70, "Reading the bolt-hole grid. No tape measure needed."],
+    ["Holds in 3D", "Position and size of each hold", 85, "Placing each hold on the wall."],
+    ["Grip shapes", "Facing, slope and incut of each hold", 100, "Measuring how each hold can be gripped."],
+  ];
+  const activeStage = STAGES.find((st) => est < st[2]) ?? STAGES[STAGES.length - 1];
+  const buildStages = (): Stage[] => STAGES.map(([title, sub, until], i) => {
+    const from = i ? STAGES[i - 1][2] : 10;
+    const state: Stage["state"] = s3 === "succeeded" || est >= until ? "done" : threeD.error ? (est >= from ? "failed" : "todo")
+      : est >= from && !uploading ? "active" : "todo";
+    return { title, sub, state, meta: i === 0 ? `${Math.min(closeups.length, 48) + 1}/49` : state === "active" && i > 0 ? "…" : "" };
+  });
+  const threeDShort = threeD.error ? "failed" : `${Math.round(est)}%`;
 
   const buildScreen = (fromPlan: boolean) => {
     const done = s3 === "succeeded";
@@ -226,9 +246,10 @@ export default function App() {
       <StatusScreen
         backdrop={backdrop} step="Step 3 of 4" title={done ? "3D is ready" : "Building 3D"}
         lead={done ? "Your picks can now be linked to the 3D wall." : fromPlan ? "Your beta is planned as soon as it’s done." : "Runs in the background. Keep adjusting your picks."}
-        ring={uploading ? { percent: threeD.upload! * 100, label: "Uploading close-ups" } : done ? { percent: 100, label: "Done" } : { percent: null, label: "Working" }}
-        ringTitle={threeD.error ? "Something went wrong" : uploading ? "Uploading close-ups" : done ? "Done" : s3 === "running" ? "Reconstructing" : "Queued"}
-        ringSub={threeD.error ? "See the message below." : uploading ? "Keep this page open until the upload finishes." : done ? "" : `Usually about 5 minutes${s3 === "running" ? ` · ${clock(threeD.runningSince, now)} so far` : ""}.`}
+        ring={{ percent: est, label: `${Math.round(est)} percent done` }}
+        ringTitle={threeD.error ? "Something went wrong" : uploading ? "Uploading close-ups" : done ? "Done" : s3 === "running" ? activeStage[0] : "Waiting for the GPU"}
+        ringSub={threeD.error ? "See the message below." : uploading ? `${closeups.length} photos. Keep this page open until it’s sent.` : done ? "Scale and up direction are set."
+          : s3 === "running" ? activeStage[3] : "Another job is running on the wall server."}
         stages={buildStages()} error={threeD.error} onBack={backToPicker}
         footer={<>
           {threeD.error && retry3d && <button type="button" className="btn-xl glass-tint" onClick={retry3d}>Upload the close-ups again</button>}
@@ -290,13 +311,12 @@ export default function App() {
               <span>3D</span><span className="num" style={{ color: "rgba(245,245,247,.75)" }}>{threeDShort}</span>
             </button>
           }
-          settings={<ClimberSettings budget={budget} onBudget={setBudget} body={body} onBody={setBody} />}
         />
       )}
       {phase === "picker" && show3dStatus && buildScreen(false)}
       {phase === "planning" && planStage === "waiting3d" && buildScreen(true)}
       {phase === "planning" && planStage === "confirm" && a2d && link && (
-        <LinkScreen analysis={a2d} boxes={boxes} selection={selection} link={link} onBack={backToPicker}
+        <LinkScreen analysis={a2d} boxes={boxes} selection={selection} link={link} onBack={backToPicker} onAddCloseups={addCloseupsAndRebuild}
           onPlan={() => planAbort.current && void plannerRun(link, planAbort.current.signal)} />
       )}
       {phase === "planning" && (planStage === "linking" || planStage === "planning") && planScreen()}
