@@ -83,7 +83,7 @@ export const LIMB_COLORS: Record<Limb, string> = { LH: "#2563eb", RH: "#dc2626",
 export const LIMB_NAMES: Record<Limb, string> = { LH: "Left hand", RH: "Right hand", LF: "Left foot", RF: "Right foot" };
 
 export function moveTargetLabel(move: BetaPath["moves"][number], smears: Record<string, number[]>): string {
-  if (move.to_hold === null) return "off the wall (foot off)";
+  if (move.to_hold === null) return "off the wall";
   if (move.to_hold in smears) return "smear";
   return move.to_hold_short ?? shortId(move.to_hold);
 }

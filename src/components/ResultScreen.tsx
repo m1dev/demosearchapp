@@ -140,7 +140,7 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
                     <span>
                       <b>{move.limbs.join("+")}</b> → {moveTargetLabel(move, beta.smear_spots)}
                       {move.contact === "heel" && " (heel hook)"}
-                      <span className="muted"> · {move.move_type.replace(/_/g, " ")}</span>
+                      {move.to_hold !== null && <span className="muted"> · {move.move_type.replace(/_/g, " ")}</span>}
                       {move.labels.length > 0 && <span className="labels">{move.labels.map((l) => <em key={l}>{l}</em>)}</span>}
                       {!onPhoto && move.to_hold && <span className="muted"> · {isSmear ? "foot on the bare wall" : "not on the photo"}</span>}
                     </span>
