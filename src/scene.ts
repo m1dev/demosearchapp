@@ -1,3 +1,5 @@
+// Helpers for the wall API's scenes and the planner's beta: hold boxes on the frontal photo,
+// 2D↔3D hold links, where each limb is at every step, and plain-language hold descriptions.
 import type { AnalysisStatus, BetaPath, HoldLink, Limb } from "./types";
 
 export interface HoldBox {
@@ -77,6 +79,46 @@ export function parseStartState(state: string, sceneHoldIds: string[]): Partial<
     out[limb] = ids[0];
   }
   return out;
+}
+
+/** Each limb's hold: a 3D hold ID, a smear ID (a key of beta.smear_spots), or null when the limb is free. */
+export type LimbHolds = Record<Limb, string | null>;
+
+/**
+ * Where every limb is at the start and after each move.
+ *
+ * Reads the planner's `start.contacts` and `moves[].contacts_after` (beta.json 1.1), which also say
+ * when a limb lets go: both feet after a cut-feet dyno, a foot that flags, a hand after a dyno.
+ * Betas without them (older files, the mock planner) fall back to `start.state`, else to the
+ * climber's picked start holds, and then move only the limbs each move names to its `to_hold`.
+ *
+ * @param path - The beta to read (`betas[0]` or `best_partial`).
+ * @param sceneHoldIds - The planner scene's hold IDs, used to parse `start.state` in the fallback.
+ * @param pickedStarts - The 3D IDs of the climber's start holds, in the order they were picked.
+ * @returns One entry for the start, then one per move.
+ */
+export function limbHoldsPerStep(path: BetaPath, sceneHoldIds: string[], pickedStarts: (string | null)[]): LimbHolds[] {
+  const fromContacts = (contacts: NonNullable<BetaPath["start"]["contacts"]>): LimbHolds => ({
+    LH: contacts.LH?.hold_id ?? null, RH: contacts.RH?.hold_id ?? null, LF: contacts.LF?.hold_id ?? null, RF: contacts.RF?.hold_id ?? null,
+  });
+  let current: LimbHolds;
+  if (path.start.contacts) current = fromContacts(path.start.contacts);
+  else {
+    const parsed = parseStartState(path.start.state, sceneHoldIds);
+    current = parsed
+      ? { LH: parsed.LH ?? null, RH: parsed.RH ?? null, LF: parsed.LF ?? null, RF: parsed.RF ?? null }
+      : { LH: pickedStarts[0] ?? null, RH: pickedStarts[1] ?? pickedStarts[0] ?? null, LF: null, RF: null };
+  }
+  const steps: LimbHolds[] = [current];
+  for (const move of path.moves) {
+    if (move.contacts_after) current = fromContacts(move.contacts_after);
+    else {
+      current = { ...current };
+      for (const limb of move.limbs) current[limb] = move.to_hold;
+    }
+    steps.push(current);
+  }
+  return steps;
 }
 
 export const LIMB_COLORS: Record<Limb, string> = { LH: "#2563eb", RH: "#dc2626", LF: "#16a34a", RF: "#d97706" };

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, frontalPlannerInput, pollAnalysis, pollPlan, submit2d, submit3d, submitPlan } from "./api";
+import { closeupsToSend, MAX_CLOSEUPS, sampleEvenly } from "./files";
 import { holdBoxes } from "./scene";
 import type { AnalysisStatus, BodyProfile, FrontalPlannerInput, PlanStatus } from "./types";
 import { UploadScreen } from "./components/UploadScreen";
@@ -7,7 +8,7 @@ import { HoldPicker, type Selection } from "./components/HoldPicker";
 import { StatusScreen, type Stage } from "./components/StatusScreen";
 import { LinkScreen } from "./components/LinkScreen";
 import { ResultScreen } from "./components/ResultScreen";
-import type { Marker } from "./components/Wall3D";
+import type { Climb, Marker } from "./components/Wall3D";
 
 // three.js is large: load the 3D viewer only when it is opened.
 const Wall3D = lazy(() => import("./components/Wall3D"));
@@ -22,8 +23,9 @@ interface ThreeD {
   error: string | null;
   startedAt: number | null;
   runningSince: number | null;
+  photos: File[]; // the close-ups sent to this 3D job: at most 48 of the climber's
 }
-const NO_3D: ThreeD = { upload: null, status: null, id: null, error: null, startedAt: null, runningSince: null };
+const NO_3D: ThreeD = { upload: null, status: null, id: null, error: null, startedAt: null, runningSince: null, photos: [] };
 const EMPTY: Selection = { holds: [], starts: [], finish: null };
 
 const isAbort = (e: unknown) => (e as Error)?.name === "AbortError";
@@ -51,11 +53,13 @@ export default function App() {
   const [plan, setPlan] = useState<PlanStatus | null>(null);
   const [planStartedAt, setPlanStartedAt] = useState<number | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
-  // The planner's defaults: its demo climber and 100 search states.
-  const budget = 100;
+  // The planner's demo climber, and 500 search states: the planner API's maximum and its default.
+  // Wall C needs up to 361 (yellow); fewer states end in no_route on real routes.
+  const budget = 500;
   const body: BodyProfile | null = null;
   const [show3dStatus, setShow3dStatus] = useState(false);
-  const [show3d, setShow3d] = useState(false);
+  // The planner move the 3D wall opens at (0 = the start), or null while it is closed.
+  const [show3d, setShow3d] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const abort = useRef(new AbortController());
   const planAbort = useRef<AbortController | null>(null);
@@ -71,7 +75,7 @@ export default function App() {
 
   const start3d = useCallback(async (frontalId: string, photos: File[]) => {
     const signal = abort.current.signal;
-    setThreeD({ ...NO_3D, upload: 0, startedAt: Date.now() });
+    setThreeD({ ...NO_3D, photos, upload: 0, startedAt: Date.now() });
     try {
       const job = await submit3d(frontalId, photos, (f) => setThreeD((t) => ({ ...t, upload: f })), signal);
       setThreeD((t) => ({ ...t, upload: 1, id: job.id }));
@@ -104,7 +108,7 @@ export default function App() {
       setLink(null);
       setPhase("picker");
       // The 3D job starts right away; it usually finishes while the climber picks.
-      void start3d(final.id, closeups);
+      void start3d(final.id, closeupsToSend(closeups));
     } catch (e) {
       if (!isAbort(e)) setUploadError(message(e));
     } finally {
@@ -174,14 +178,16 @@ export default function App() {
     setPlanStage("waiting3d");
   };
 
-  // "Add close-ups of that spot": keep every new photo, thin the old ones evenly to stay within
-  // 48, and run 3D again. Planning continues once it is done.
+  // "Add close-ups of that spot": keep every new photo (48 at most), thin the ones sent last time
+  // evenly to make room, and run 3D again. Planning continues once it is done.
   const addCloseupsAndRebuild = (files: File[]) => {
     if (!a2d) return;
-    const room = Math.max(0, 48 - files.length);
-    const old = closeups.length <= room ? closeups : Array.from({ length: room }, (_, i) => closeups[Math.floor((i * closeups.length) / room)]);
-    const next = [...old, ...files].slice(0, 48);
-    setCloseups(next);
+    const seen = new Set(closeups.map((f) => `${f.name}:${f.size}`));
+    const added = files.filter((f) => !seen.has(`${f.name}:${f.size}`));
+    const fresh = sampleEvenly(added, MAX_CLOSEUPS);
+    const kept = sampleEvenly(threeD.photos.length ? threeD.photos : closeupsToSend(closeups), MAX_CLOSEUPS - fresh.length);
+    const next = [...kept, ...fresh];
+    setCloseups([...closeups, ...added]);
     setLink(null);
     void start3d(a2d.id, next);
     setPhase("planning");
@@ -209,17 +215,17 @@ export default function App() {
     setPickerError(null);
     setPlanError(null);
     setUploadError(null);
-    setShow3d(false);
+    setShow3d(null);
     setShow3dStatus(false);
   };
 
-  const retry3d = a2d ? () => void start3d(a2d.id, closeups) : undefined;
+  const retry3d = a2d ? () => void start3d(a2d.id, threeD.photos) : undefined;
   const s3 = threeD.status?.status;
   const uploading = threeD.upload !== null && threeD.upload < 1 && !threeD.error;
 
   // The wall API reports only queued/running, so progress is estimated from the typical run
-  // time (about 5 minutes for 47 photos on the laptop); it holds at 95% until the job ends.
-  const TYPICAL_3D_S = 300;
+  // time (6.3 minutes for 46 close-ups on the laptop, 2026-12-08); it holds at 95% until the job ends.
+  const TYPICAL_3D_S = 360;
   const est = threeD.error ? 0 : s3 === "succeeded" ? 100 : uploading ? 10 * threeD.upload!
     : s3 === "running" && threeD.runningSince ? Math.min(95, 10 + (85 * (now - threeD.runningSince)) / 1000 / TYPICAL_3D_S) : 10;
   const STAGES: [string, string, number, string][] = [
@@ -236,7 +242,7 @@ export default function App() {
     const from = i ? STAGES[i - 1][2] : 10;
     const state: Stage["state"] = s3 === "succeeded" || est >= until ? "done" : threeD.error ? (est >= from ? "failed" : "todo")
       : est >= from && !uploading ? "active" : "todo";
-    return { title, sub, state, meta: i === 0 ? `${Math.min(closeups.length, 48) + 1}/49` : state === "active" && i > 0 ? "…" : "" };
+    return { title, sub, state, meta: i === 0 ? `${threeD.photos.length + 1}/${MAX_CLOSEUPS + 1}` : state === "active" && i > 0 ? "…" : "" };
   });
   const threeDShort = threeD.error ? "failed" : `${Math.round(est)}%`;
 
@@ -248,7 +254,7 @@ export default function App() {
         lead={done ? "Your picks can now be linked to the 3D wall." : fromPlan ? "Your beta is planned as soon as it’s done." : "Runs in the background. Keep adjusting your picks."}
         ring={{ percent: est, label: `${Math.round(est)} percent done` }}
         ringTitle={threeD.error ? "Something went wrong" : uploading ? "Uploading close-ups" : done ? "Done" : s3 === "running" ? activeStage[0] : "Waiting for the GPU"}
-        ringSub={threeD.error ? "See the message below." : uploading ? `${closeups.length} photos. Keep this page open until it’s sent.` : done ? "Scale and up direction are set."
+        ringSub={threeD.error ? "See the message below." : uploading ? `${threeD.photos.length} photos. Keep this page open until it’s sent.` : done ? "Scale and up direction are set."
           : s3 === "running" ? activeStage[3] : "Another job is running on the wall server."}
         stages={buildStages()} error={threeD.error} onBack={backToPicker}
         footer={<>
@@ -265,7 +271,7 @@ export default function App() {
       lead="Searching for the cheapest sequence of moves for your body."
       ring={{ percent: null, label: "Planning" }}
       ringTitle={planError ? "Something went wrong" : planStage === "linking" ? "Linking picks to 3D" : plan?.status === "running" ? "Searching moves" : "Queued"}
-      ringSub={planError ? "See the message below." : planStage === "linking" ? "Matching your holds to the 3D wall." : `${clock(planStartedAt, now)} so far · up to 5 minutes.`}
+      ringSub={planError ? "See the message below." : planStage === "linking" ? "Matching your holds to the 3D wall." : `${clock(planStartedAt, now)} so far · usually 1–4 minutes.`}
       stages={[
         { title: "3D wall", sub: "Metre scale and up direction", state: "done" },
         { title: "Link picks to 3D", meta: link && planStage === "planning" ? `${link.hold_map.length} of ${selection.holds.length}` : "",
@@ -294,6 +300,14 @@ export default function App() {
     return [0, 1, 2].map((i) => ns.reduce((s, n) => s + n[i], 0) / ns.length) as [number, number, number];
   }, [threeD.status]);
   const glbUrl = s3 === "succeeded" ? threeD.status?.glb_url ?? null : null;
+  // The plan for the 3D wall: the beta (or the best partial attempt on no_route) with its poses,
+  // bones, smear spots and the planner scene's holds, all in wall.glb's frame.
+  const climb = useMemo((): Climb | null => {
+    const beta = plan?.beta;
+    const path = plan?.status === "succeeded" ? beta?.betas[0] : beta?.best_partial;
+    if (!beta || !path || !link) return null;
+    return { path, segments: beta.stick_figure_segments ?? [], smears: beta.smear_spots ?? {}, holds: link.scene.holds, partial: plan?.status !== "succeeded" };
+  }, [plan, link]);
 
   return (
     <div className="app">
@@ -322,11 +336,11 @@ export default function App() {
       {phase === "planning" && (planStage === "linking" || planStage === "planning") && planScreen()}
       {phase === "result" && a2d && link && plan && (
         <ResultScreen analysis={a2d} boxes={boxes} selection={selection} link={link} plan={plan}
-          onBack={() => setPhase("picker")} onRestart={restart} onOpen3d={glbUrl ? () => setShow3d(true) : null} />
+          onBack={() => setPhase("picker")} onRestart={restart} onOpen3d={glbUrl ? (move) => setShow3d(move) : null} />
       )}
-      {show3d && glbUrl && (
+      {show3d !== null && glbUrl && (
         <Suspense fallback={null}>
-          <Wall3D url={glbUrl} markers={markers} normal={normal} onClose={() => setShow3d(false)} />
+          <Wall3D url={glbUrl} markers={markers} normal={normal} climb={climb} startMove={show3d} onClose={() => setShow3d(null)} />
         </Suspense>
       )}
       {a2d?.result_source === "replay" && phase !== "upload" && (

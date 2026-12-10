@@ -1,6 +1,6 @@
 import type { AnalysisStatus, FrontalPlannerInput } from "../types";
 import { describeHold, type HoldBox } from "../scene";
-import { isPhoto } from "../files";
+import { isPhoto, PHOTO_ACCEPT } from "../files";
 import type { Selection } from "./HoldPicker";
 import { Back, Warn } from "./Icons";
 import { useHeight, Wall } from "./Wall";
@@ -65,7 +65,7 @@ export function LinkScreen({ analysis, boxes, selection, link, onPlan, onBack, o
         <button type="button" className="btn-xl glass-tint" style={{ height: 54 }} onClick={onPlan}>Plan without {n === 1 ? "it" : "them"}</button>
         <label className="btn-l glass-btn file-label" style={{ cursor: "pointer", background: "rgba(14,16,19,.72)" }}>
           Add close-ups of {n === 1 ? "that spot" : "those spots"}
-          <input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple aria-label="More close-up photos"
+          <input type="file" accept={PHOTO_ACCEPT} multiple aria-label="More close-up photos"
             onChange={(e) => { const files = Array.from(e.target.files ?? []).filter(isPhoto); e.target.value = ""; if (files.length) onAddCloseups(files); }} />
         </label>
       </section>

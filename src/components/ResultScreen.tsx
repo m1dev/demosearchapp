@@ -1,6 +1,8 @@
+// The result screen: the planned beta drawn on the frontal photo, one step per hand move, with a
+// stick climber at each position, the target hold, the path so far and technique labels.
 import { useMemo, useState } from "react";
 import type { AnalysisStatus, BetaPath, FrontalPlannerInput, Limb, Move, PlanStatus } from "../types";
-import { parseStartState, reverseHoldMap, routeColour, type HoldBox } from "../scene";
+import { limbHoldsPerStep, reverseHoldMap, routeColour, type HoldBox } from "../scene";
 import type { Selection } from "./HoldPicker";
 import { Back, Cube, Share } from "./Icons";
 import { useHeight, Wall } from "./Wall";
@@ -31,12 +33,24 @@ function pixelsPerMetre(link: FrontalPlannerInput, centre: (id3d: string) => Pt 
   return ratios.length ? ratios[Math.floor(ratios.length / 2)] : imageHeight / 4;
 }
 
-/** A stick climber in the design's style, from where the four limbs are. */
+/**
+ * A stick climber in the design's style, from where the four limbs are, in image pixels.
+ *
+ * The photo is taken from behind the climber, so the climber's left is the image's left. A free
+ * limb hangs: a hand that let go after a dyno drops beside the other hand, and feet that cut loose
+ * hang below the hands, each on its own side.
+ *
+ * @param pose - Each limb's position on the photo, or null when the limb is free or on a smear.
+ * @param ppm - Image pixels per metre near the route.
+ * @returns The SVG path of the body, the head and which feet are on holds; null when no hand is on the wall.
+ */
 function figure(pose: Pose, ppm: number) {
-  if (!pose.LH || !pose.RH) return null;
-  const hm = mid(pose.LH, pose.RH);
-  const lf = pose.LF ?? add(hm, [0.12 * ppm, 1.1 * ppm]);
-  const rf = pose.RF ?? add(hm, [-0.12 * ppm, 1.1 * ppm]);
+  if (!pose.LH && !pose.RH) return null;
+  const lh = pose.LH ?? add(pose.RH!, [-0.3 * ppm, 0.5 * ppm]);
+  const rh = pose.RH ?? add(pose.LH!, [0.3 * ppm, 0.5 * ppm]);
+  const hm = mid(lh, rh);
+  const lf = pose.LF ?? add(hm, [-0.12 * ppm, 1.1 * ppm]);
+  const rf = pose.RF ?? add(hm, [0.12 * ppm, 1.1 * ppm]);
   const fm = mid(lf, rf);
   const hip = add(fm, mul(sub(hm, fm), 0.35));
   const d = sub(hm, hip), L = len(d), u = mul(d, 1 / L);
@@ -56,7 +70,7 @@ function figure(pose: Pose, ppm: number) {
   const seg = (a: Pt, b: Pt) => { const j = joint(a, b); return `M${f1(a[0])} ${f1(a[1])} L${f1(j[0])} ${f1(j[1])} L${f1(b[0])} ${f1(b[1])}`; };
   const line = (a: Pt, b: Pt) => `M${f1(a[0])} ${f1(a[1])} L${f1(b[0])} ${f1(b[1])}`;
   return {
-    body: [line(sh, hip), line(shL, shR), line(hipL, hipR), seg(shL, pose.LH), seg(shR, pose.RH), seg(hipL, lf), seg(hipR, rf)].join(" "),
+    body: [line(sh, hip), line(shL, shR), line(hipL, hipR), seg(shL, lh), seg(shR, rh), seg(hipL, lf), seg(hipR, rf)].join(" "),
     head, r: 0.075 * ppm, feetKnown: { LF: !!pose.LF, RF: !!pose.RF }, lf, rf,
   };
 }
@@ -81,6 +95,19 @@ function groupSteps(moves: Move[]): number[][] {
 
 const KNOWN_TYPES = new Set(["jug", "crimp", "sloper", "pinch", "pocket", "edge", "sidepull", "undercling", "volume", "foothold", "chip"]);
 
+/**
+ * The planned beta on the frontal photo, stepped one hand move at a time.
+ *
+ * @param props.analysis - The 2D analysis of the frontal photo.
+ * @param props.boxes - Its hold boxes.
+ * @param props.selection - The climber's picked holds, starts and finish (2D IDs).
+ * @param props.link - The frontal-planner-input response, with the 2D↔3D hold map.
+ * @param props.plan - The finished plan job (succeeded or no_route).
+ * @param props.onBack - Back to the hold picker.
+ * @param props.onRestart - Start over with a new wall.
+ * @param props.onOpen3d - Opens the 3D wall at a planner move (0 = the start), or null without a 3D wall.
+ * @returns The result screen.
+ */
 export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, onRestart, onOpen3d }: {
   analysis: AnalysisStatus;
   boxes: HoldBox[];
@@ -89,7 +116,7 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
   plan: PlanStatus;
   onBack: () => void;
   onRestart: () => void;
-  onOpen3d: (() => void) | null;
+  onOpen3d: ((move: number) => void) | null;
 }) {
   const [step, setStep] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -113,21 +140,14 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
   };
   const ppm = useMemo(() => pixelsPerMetre(link, centre, height), [link, byId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Where every limb is at the start and after each planner move.
+  // Where every limb is at the start and after each planner move: hold IDs (smears included) from
+  // the planner's contacts, and their places on the photo (null for a free limb or a smear).
   const { poses, holdsAfter } = useMemo(() => {
-    const start = path ? parseStartState(path.start.state, link.scene.holds.map((h) => h.id)) : null;
     const s3 = selection.starts.map((id) => to3d.get(id) ?? null);
-    const holdOf: Record<Limb, string | null> = start
-      ? { LH: start.LH ?? null, RH: start.RH ?? null, LF: start.LF ?? null, RF: start.RF ?? null }
-      : { LH: s3[0] ?? null, RH: s3[1] ?? s3[0] ?? null, LF: null, RF: null };
-    const pose = (): Pose => ({ LH: centre(holdOf.LH), RH: centre(holdOf.RH), LF: centre(holdOf.LF), RF: centre(holdOf.RF) });
-    const out: Pose[] = [pose()];
-    const after: Record<Limb, string | null>[] = [{ ...holdOf }];
-    for (const m of moves) {
-      for (const l of m.limbs) holdOf[l] = m.to_hold && !(m.to_hold in beta.smear_spots) ? m.to_hold : null;
-      out.push(pose());
-      after.push({ ...holdOf });
-    }
+    const after = path
+      ? limbHoldsPerStep(path, link.scene.holds.map((h) => h.id), s3)
+      : [{ LH: s3[0] ?? null, RH: s3[1] ?? s3[0] ?? null, LF: null, RF: null }];
+    const out: Pose[] = after.map((h) => ({ LH: centre(h.LH), RH: centre(h.RH), LF: centre(h.LF), RF: centre(h.RF) }));
     return { poses: out, holdsAfter: after };
   }, [path, link, selection, to3d, byId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -161,10 +181,21 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
 
   let text: string;
   if (s === 0) {
+    // The start as the planner set it: which picked start hold (S1, S2) each hand is on, and the feet.
+    const start = holdsAfter[0];
+    const startName = (id: string) => {
+      const picked = selection.starts.indexOf(to2d.get(id) ?? "");
+      return picked >= 0 ? `S${picked + 1}` : "a start hold";
+    };
     const parts: string[] = [];
-    if (pose.LH && pose.RH) parts.push(pose.LH[0] === pose.RH[0] && pose.LH[1] === pose.RH[1] ? "both hands matched on the start hold" : "left hand on S1, right hand on S2");
-    const feet = (["LF", "RF"] as Limb[]).filter((l) => pose[l]).length;
-    if (feet) parts.push(feet === 2 ? "feet on the footholds" : "one foot on a foothold");
+    if (start.LH && start.LH === start.RH) parts.push(`both hands matched on ${startName(start.LH)}`);
+    else if (start.LH && start.RH) parts.push(`left hand on ${startName(start.LH)}, right hand on ${startName(start.RH)}`);
+    else if (start.LH || start.RH) parts.push(`${start.LH ? "left" : "right"} hand on ${startName((start.LH ?? start.RH)!)}`);
+    const feet = (["LF", "RF"] as Limb[]).map((l) => start[l]).filter((id): id is string => !!id);
+    const smearing = feet.filter((id) => id in beta.smear_spots).length;
+    const onHolds = feet.length - smearing;
+    if (onHolds) parts.push(onHolds === 2 ? "feet on the footholds" : "one foot on a foothold");
+    if (smearing) parts.push(smearing === 2 ? "both feet smearing on the wall" : `${onHolds ? "the other" : "one"} foot smearing on the wall`);
     text = parts.length ? `Start with ${parts.join(", ")}.` : "Start on the start holds.";
   } else text = stepMoves.map((i, j) => phrase(i, j === 0)).join(", then ") + ".";
 
@@ -254,7 +285,15 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
               <span className="num" style={{ fontSize: 13, fontWeight: 600, color: "rgba(245,245,247,.75)" }}>
                 {s === 0 ? "Start" : `Move ${s} of ${total}`}
               </span>
-              <span className="limb-chip" style={{ background: chip.bg }}>{chip.label}</span>
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {onOpen3d && (
+                  <button type="button" className="chip glass-btn" style={{ height: 28 }} onClick={() => onOpen3d(lastMove)}
+                    aria-label={s === 0 ? "Show the start in 3D" : `Show move ${s} in 3D`}>
+                    <Cube />3D
+                  </button>
+                )}
+                <span className="limb-chip" style={{ background: chip.bg }}>{chip.label}</span>
+              </span>
             </div>
             <p className="move-text">{text}</p>
             {tags.length > 0 && <div className="labels">{tags.map((t) => <span key={t}>{t}</span>)}</div>}
@@ -269,7 +308,7 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
             </div>
             {s >= total && (
               <div className="two">
-                {onOpen3d ? <button type="button" className="btn-l glass-btn dark-fill" onClick={onOpen3d}><Cube />&nbsp;3D wall</button> : <span />}
+                {onOpen3d ? <button type="button" className="btn-l glass-btn dark-fill" onClick={() => onOpen3d(0)}><Cube />&nbsp;3D wall</button> : <span />}
                 <button type="button" className="btn-l glass-btn dark-fill" onClick={onRestart}>New wall</button>
               </div>
             )}
