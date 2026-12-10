@@ -56,7 +56,7 @@ export interface HoldLink {
 }
 
 export interface FrontalPlannerInput {
-  scene: { holds: { id: string; position: number[] }[]; [key: string]: unknown };
+  scene: { holds: { id: string; position: number[]; wall_normal?: number[] | null }[]; [key: string]: unknown };
   hold_map: HoldLink[];
   unmatched_frontal_hold_ids: string[];
   calibration: { scale_source: string; up_source: string };
@@ -64,6 +64,22 @@ export interface FrontalPlannerInput {
 }
 
 export type Limb = "LH" | "RH" | "LF" | "RF";
+export type Vec3 = [number, number, number];
+
+/** A limb's hold in beta.json 1.1: a 3D hold ID or a smear ID (a key of smear_spots), and how it is held. */
+export interface Contact {
+  hold_id: string;
+  kind: "hand" | "toe" | "heel" | "smear" | string;
+}
+
+/** Every limb's contact; null when the limb is free (a flag, cut feet, a hand off after a dyno). */
+export type Contacts = Record<Limb, Contact | null>;
+
+/** An optimized pose: named joints in metres, in the planner scene's frame, which is also wall.glb's frame. */
+export interface Pose {
+  joints: Record<string, Vec3>;
+  com?: Vec3;
+}
 
 export interface Move {
   index: number;
@@ -76,13 +92,20 @@ export interface Move {
   labels: string[];
   cost?: { total?: number };
   state_after?: string;
+  /** Every limb's hold after the move (beta.json 1.1). Older betas and the mock planner leave it out. */
+  contacts_after?: Contacts;
+  /** The pose halfway through the move, or null for move types without one. */
+  mid_pose?: Pose | null;
+  end_pose?: Pose | null;
+  /** Dynamic moves only: com_arc is the centre of mass path, 15 points. */
+  dynamic?: { com_arc?: Vec3[]; [key: string]: unknown } | null;
 }
 
 export interface BetaPath {
   rank: number;
   total_cost: number;
   n_moves: number;
-  start: { state: string; cost?: number };
+  start: { state: string; cost?: number; contacts?: Contacts; pose?: Pose };
   moves: Move[];
 }
 
@@ -93,6 +116,10 @@ export interface Beta {
   betas: BetaPath[];
   best_partial?: BetaPath;
   hold_warnings?: Record<string, string[]>;
+  /** Pairs of joint names to connect with lines (the bones). */
+  stick_figure_segments?: [string, string][];
+  /** The factor the planner scaled the scene by internally. Positions in the beta are already back in the scene's frame. */
+  scene_scale?: number;
 }
 
 export type PlanState = "queued" | "running" | "succeeded" | "no_route" | "failed";
