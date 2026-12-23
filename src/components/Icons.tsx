@@ -19,4 +19,5 @@ export const Logo = () => (
     <path d="M5 17c-1.5-3 0-8 4-10s9-1 10 2-1 6-4 8-8 3-10 0z" /><circle cx="12" cy="12" r="1.6" fill="#D7F25C" />
   </svg>
 );
+export const Trash = () => <svg width="18" height="18" viewBox="0 0 24 24" strokeWidth="2" {...base}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>;
 export const Share = () => <svg width="19" height="19" viewBox="0 0 24 24" strokeWidth="2" {...base}><path d="M12 3v12M7 8l5-5 5 5M5 14v5h14v-5" /></svg>;

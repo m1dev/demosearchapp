@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { closeupsToSend, formatBytes, isPhoto, mayDisplay, MAX_CLOSEUPS, MAX_UPLOAD_BYTES, MIN_CLOSEUPS, PHOTO_ACCEPT } from "../files";
 import { hasGravityReading } from "../gravity";
-import { Arrow, Check, Logo, Plus, Warn } from "./Icons";
+import { Arrow, Back, Check, Logo, Plus, Warn } from "./Icons";
 
 /**
  * An object URL to preview a photo, revoked when the photo changes.
@@ -56,9 +56,10 @@ const TILES = 7; // as in the design: seven photos and the add tile
  * @param props.busy - True while the 2D analysis runs.
  * @param props.status - The progress line while busy.
  * @param props.error - The last error, or null.
+ * @param props.onBack - Back to the stored routes.
  * @returns The screen.
  */
-export function UploadScreen({ frontal, closeups, onFrontal, onCloseups, onStart, busy, status, error }: {
+export function UploadScreen({ frontal, closeups, onFrontal, onCloseups, onStart, busy, status, error, onBack }: {
   frontal: File | null;
   closeups: File[];
   onFrontal: (f: File | null) => void;
@@ -67,6 +68,7 @@ export function UploadScreen({ frontal, closeups, onFrontal, onCloseups, onStart
   busy: boolean;
   status: string | null;
   error: string | null;
+  onBack: () => void;
 }) {
   const [rejected, setRejected] = useState<string[]>([]);
   const [gravity, setGravity] = useState<boolean | null>(null);
@@ -99,7 +101,10 @@ export function UploadScreen({ frontal, closeups, onFrontal, onCloseups, onStart
       <div className={`backdrop${frontalUrl ? "" : " plain"}`} aria-hidden="true">{frontalUrl && <img src={frontalUrl} alt="" />}</div>
       <div className="screen scroll light-ui">
         <header className="top-bar" style={{ paddingLeft: 14, paddingRight: 14, paddingTop: 14 }}>
-          <div className="logo glass-btn"><Logo /><span>DeMo</span></div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="button" className="glass-btn icon-btn" aria-label="Back to your routes" onClick={onBack} disabled={busy}><Back /></button>
+            <div className="logo glass-btn"><Logo /><span>DeMo</span></div>
+          </div>
           <span className="chip glass-btn">Step 1 of 4</span>
         </header>
         <div className="hero" style={{ paddingTop: 26 }}>
