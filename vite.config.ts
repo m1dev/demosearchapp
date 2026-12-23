@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react";
 import { mockApis } from "./mock/plugin.ts";
+import { libraryOptionsFromEnv, routeLibrary } from "./server/library/plugin.ts";
 
 // The browser only talks to this server. It forwards /api/v1 to the wall API and /planner to the
 // planner API, adding the bearer tokens from server-side environment variables, so no token ever
@@ -51,8 +52,12 @@ export default defineConfig(({ mode }) => {
   if (!mockWall && !env.DEMO_API_TOKEN) console.warn("[demosearch] DEMO_API_TOKEN is not set: the wall API will answer 401.");
   if (!mockPlanner && !env.PLANNER_API_TOKEN) console.warn("[demosearch] PLANNER_API_TOKEN is not set: the planner API will answer 401.");
 
+  // The route library (server/library): stored routes under library/, served at /library. Not in
+  // Vitest, whose server must not touch the real library.
+  const library = env.VITEST ? [] : [routeLibrary(libraryOptionsFromEnv(env, process.cwd(), mockWall))];
+
   return {
-    plugins: [react(), mockApis({ wall: mockWall, planner: mockPlanner, env })],
+    plugins: [react(), mockApis({ wall: mockWall, planner: mockPlanner, env }), ...library],
     server: { proxy, host: true },
     preview: { proxy, host: true },
   };

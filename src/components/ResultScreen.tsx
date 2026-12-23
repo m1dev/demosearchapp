@@ -103,12 +103,14 @@ const KNOWN_TYPES = new Set(["jug", "crimp", "sloper", "pinch", "pocket", "edge"
  * @param props.selection - The climber's picked holds, starts and finish (2D IDs).
  * @param props.link - The frontal-planner-input response, with the 2D↔3D hold map.
  * @param props.plan - The finished plan job (succeeded or no_route).
- * @param props.onBack - Back to the hold picker.
- * @param props.onRestart - Start over with a new wall.
+ * @param props.onBack - Back to the hold picker, or to the stored routes for a stored route.
+ * @param props.onRestart - Back to the stored routes.
  * @param props.onOpen3d - Opens the 3D wall at a planner move (0 = the start), or null without a 3D wall.
+ * @param props.stored - True for a route from the library: its picks can't be changed here.
+ * @param props.notice - A note under the beta, such as why the route wasn't saved, or null.
  * @returns The result screen.
  */
-export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, onRestart, onOpen3d }: {
+export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, onRestart, onOpen3d, stored = false, notice = null }: {
   analysis: AnalysisStatus;
   boxes: HoldBox[];
   selection: Selection;
@@ -117,6 +119,8 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
   onBack: () => void;
   onRestart: () => void;
   onOpen3d: ((move: number) => void) | null;
+  stored?: boolean;
+  notice?: string | null;
 }) {
   const [step, setStep] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -264,7 +268,7 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
       </Wall>
 
       <header className="top-bar floating">
-        <button type="button" className="glass-btn icon-btn" aria-label="Back to route picking" onClick={onBack}><Back /></button>
+        <button type="button" className="glass-btn icon-btn" aria-label={stored ? "Back to your routes" : "Back to route picking"} onClick={onBack}><Back /></button>
         <div className="glass-btn title-pill">
           <h1 style={{ fontSize: 16 }}>Your beta</h1>
           <span className="num">{subtitle}</span>
@@ -274,6 +278,7 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
 
       <section className="glass sheet" ref={sheetRef} style={{ padding: "18px 14px 14px" }}>
         {toast && <p className="small" style={{ textAlign: "center", color: "var(--lime)" }}>{toast}</p>}
+        {notice && <div className="info-card">{notice}</div>}
         {noRoute && (
           <div className="info-card">
             No complete route found: {beta.search?.message ?? "no reason given"}.{path ? " This is the planner’s best partial attempt." : ""}
@@ -309,7 +314,7 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
             {s >= total && (
               <div className="two">
                 {onOpen3d ? <button type="button" className="btn-l glass-btn dark-fill" onClick={() => onOpen3d(0)}><Cube />&nbsp;3D wall</button> : <span />}
-                <button type="button" className="btn-l glass-btn dark-fill" onClick={onRestart}>New wall</button>
+                <button type="button" className="btn-l glass-btn dark-fill" onClick={onRestart}>All routes</button>
               </div>
             )}
           </>
@@ -317,8 +322,8 @@ export function ResultScreen({ analysis, boxes, selection, link, plan, onBack, o
           <>
             <p className="move-text">The planner returned no moves for this route.</p>
             <div className="two">
-              <button type="button" className="btn-l glass-btn dark-fill" onClick={onRestart}>New wall</button>
-              <button type="button" className="btn-l glass-tint" onClick={onBack}>Change my picks</button>
+              <button type="button" className="btn-l glass-btn dark-fill" onClick={onRestart}>All routes</button>
+              {!stored && <button type="button" className="btn-l glass-tint" onClick={onBack}>Change my picks</button>}
             </div>
           </>
         )}
